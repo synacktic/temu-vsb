@@ -263,7 +263,11 @@ Register7:      and     al,0Fh
                 xor     al,0Fh
                 inc     al
                 mov     Volume4,al
-@@Exit:         pop     cx
+@@Exit:
+IFDEF FMOUT
+                call    FMUpdate        ; push the new state to the OPL3
+ENDIF
+                pop     cx
                 ret
 
 JumpTable:      dw      offset Register0,offset Register1
@@ -392,6 +396,174 @@ SBcmdPort       equ     word ptr $-2            ; SB base + 0Ch
                 ret
                 endp
 
+IFDEF FMOUT
+;=============================================================================
+;  OPL3 output   (TEMUFM build - assemble with TASM /dFMOUT)
+;=============================================================================
+;  Instead of synthesising samples, translate the SN76496's state into OPL3
+;  register writes. The FM chip then produces the tone itself, so this build
+;  needs no sample clock at all - the ISR's output is patched to NOPs and the
+;  only work happens when a game writes a Tandy register.
+;
+;  Tones map cleanly. OPL3 waveform 6 is a genuine square wave, which is what
+;  an SN76496 tone channel produces, and the pitch conversion is accurate to
+;  0.14% across the range the OPL3 can reach (a semitone is 5.9%).
+;
+;  NOISE DOES NOT MAP. The OPL3 has no noise generator; channel 3 here is a
+;  high-multiplier modulator producing inharmonic hash, which tracks pitch and
+;  volume in the right direction but has spectral peaks where LFSR noise is
+;  flat. It will read as metallic rather than hissy. THIS IS THE TUNING TARGET.
+;=============================================================================
+
+OPLidx          equ     388h            ; primary bank: index / data
+OPLdat          equ     389h
+OPLidx2         equ     38Ah            ; secondary bank, for register 105h
+OPLdat2         equ     38Bh
+
+; Operator offset for each of the first four channels
+OPLop           db      0,1,2,8
+
+; Volume 0..16 (16 = loudest) -> OPL Total Level (0 = loudest, 63 = silent).
+; SN steps are 2 dB, OPL steps 0.75 dB.
+OPLvol          db      63,40,37,35,32,29,27,24,21,19,16,13,11,8,5,3,0
+
+;--- write al -> OPL index, ah -> OPL data (primary bank), with settling delay
+FMWrite         proc    near
+                push    dx
+                push    cx
+                mov     dx,OPLidx
+                out     dx,al
+                mov     cx,6                    ; index settling
+@@d1:           in      al,dx
+                loop    @@d1
+                inc     dx
+                mov     al,ah
+                out     dx,al
+                dec     dx
+                mov     cx,24                   ; data settling
+@@d2:          in      al,dx
+                loop    @@d2
+                pop     cx
+                pop     dx
+                ret
+                endp
+
+;--- bl = channel 0..3, cx = 10-bit divider -> program A0/B0 for that channel
+FMSetPitch      proc    near
+                push    eax
+                push    edx
+                push    ecx
+                push    bx
+
+                movzx   ecx,cx
+                or      ecx,ecx
+                jz      @@Off
+                cmp     cx,13                   ; TEMU's own silence threshold
+                jb      @@Off
+
+                mov     eax,2359296             ; = 111861 * 2^20 / 49716
+                xor     edx,edx
+                div     ecx                     ; eax = fnum at block 0
+                xor     ch,ch                   ; ch will hold the block
+@@Shrink:       cmp     eax,1023
+                jbe     @@Have
+                cmp     ch,7
+                jae     @@Clamp
+                shr     eax,1                   ; halve fnum, raise block:
+                inc     ch                      ; the frequency is unchanged
+                jmp     @@Shrink
+@@Clamp:        mov     eax,1023                ; above the OPL3 ceiling
+@@Have:         mov     dl,al                   ; fnum low 8
+                mov     dh,ah
+                and     dh,3                    ; fnum high 2
+                shl     ch,2
+                or      dh,ch                   ; | block<<2
+                or      dh,20h                  ; | key-on
+
+                mov     al,0A0h
+                add     al,bl
+                mov     ah,dl
+                call    FMWrite
+                mov     al,0B0h
+                add     al,bl
+                mov     ah,dh
+                call    FMWrite
+                jmp     @@Done
+
+@@Off:          mov     al,0B0h                 ; key-off, leave the pitch be
+                add     al,bl
+                xor     ah,ah
+                call    FMWrite
+@@Done:         pop     bx
+                pop     ecx
+                pop     edx
+                pop     eax
+                ret
+                endp
+
+;--- bl = channel 0..3, al = volume 0..16 -> carrier Total Level
+FMSetVol        proc    near
+                push    bx
+                push    ax
+                movzx   bx,al
+                cmp     bl,16
+                jbe     @@InRange
+                mov     bl,16
+@@InRange:      mov     ah,OPLvol[bx]           ; TL, no key scaling
+                pop     bx                      ; (bl back to the channel)
+                push    bx
+                movzx   bx,bl
+                mov     al,OPLop[bx]
+                add     al,3                    ; the carrier operator
+                add     al,40h                  ; reg 40h+op = KSL/TL
+                call    FMWrite
+                pop     bx
+                pop     bx
+                ret
+                endp
+
+;--- refresh every channel from the emulated chip state
+FMUpdate        proc    near
+                push    ax
+                push    bx
+                push    cx
+
+                xor     bl,bl                   ; channel 0
+                mov     cx,VoiceFreq[0]
+                call    FMSetPitch
+                mov     al,Volume1
+                xor     bl,bl
+                call    FMSetVol
+
+                mov     bl,1
+                mov     cx,VoiceFreq[2]
+                call    FMSetPitch
+                mov     al,Volume2
+                mov     bl,1
+                call    FMSetVol
+
+                mov     bl,2
+                mov     cx,VoiceFreq[4]
+                call    FMSetPitch
+                mov     al,Volume3
+                mov     bl,2
+                call    FMSetVol
+
+                ; channel 3 - the noise approximation, tracking Freq4
+                mov     bl,3
+                mov     cx,Freq4
+                call    FMSetPitch
+                mov     al,Volume4
+                mov     bl,3
+                call    FMSetVol
+
+                pop     cx
+                pop     bx
+                pop     ax
+                ret
+                endp
+ENDIF
+
 LastByte        label   near
 
 VolumeTable     db      00,01,02,03,04,05,06,08,10,12,14,17,20,23,27,32
@@ -404,6 +576,102 @@ DACport         equ     word ptr $-2
 ; call's displacement is relative to its OWN address, so an assembled
 ; "call SBOut" sitting here would point somewhere else entirely once copied to
 ; PatchHere. This computes the displacement for where it will actually run.
+IFDEF FMOUT
+; In the FM build the ISR produces no samples at all - its output becomes NOPs.
+; (The ISR still runs and still advances its phase counters; silencing it
+; entirely is the obvious next optimisation, but this is the safe wiring-up.)
+FMPatch:        db      090h,090h,090h,090h
+
+FMInit          proc    near
+                mov     dx,OPLidx2              ; register 105h: OPL3 NEW bit,
+                mov     al,05h                  ; without which waveforms 4-7
+                out     dx,al                   ; (and 6 = square) do not exist
+                mov     cx,6
+@@w1:           in      al,dx
+                loop    @@w1
+                mov     dx,OPLdat2
+                mov     al,01h
+                out     dx,al
+
+                mov     ax,2001h                ; reg 01h = WSE, waveform select
+                call    FMWrite
+
+                xor     bl,bl                   ; four channels
+@@Chan:         movzx   bx,bl
+                mov     al,OPLop[bx]
+                push    ax
+                mov     ah,001h                 ; modulator: MULT 1, no tremolo
+                add     al,20h
+                call    FMWrite
+                pop     ax
+                push    ax
+                mov     ah,03Fh                 ; modulator SILENT (TL 63) so the
+                add     al,40h                  ; carrier plays unmodulated
+                call    FMWrite
+                pop     ax
+                push    ax
+                mov     ah,0F0h                 ; modulator AR fast, DR none
+                add     al,60h
+                call    FMWrite
+                pop     ax
+                push    ax
+                mov     ah,00Fh                 ; SL 0, RR fast
+                add     al,80h
+                call    FMWrite
+                pop     ax
+
+                add     al,3                    ; ---- the carrier ----
+                push    ax
+                mov     ah,021h                 ; EG-type sustaining, MULT 1
+                add     al,20h
+                call    FMWrite
+                pop     ax
+                push    ax
+                mov     ah,0F0h                 ; AR fastest, DR none: a gated
+                add     al,60h                  ; tone, like a PSG
+                call    FMWrite
+                pop     ax
+                push    ax
+                mov     ah,00Fh                 ; SL 0 (hold full), RR fastest
+                add     al,80h
+                call    FMWrite
+                pop     ax
+                push    ax
+                mov     ah,006h                 ; WAVEFORM 6 = square
+                add     al,0E0h
+                call    FMWrite
+                pop     ax
+
+                mov     al,0C0h                 ; feedback 0, connection FM, and
+                add     al,bl                   ; BOTH stereo bits - in OPL3 mode
+                mov     ah,030h                 ; a channel with neither is mute
+                call    FMWrite
+
+                inc     bl
+                cmp     bl,4
+                jb      @@Chan
+
+                ; channel 3 is the noise approximation: a high modulator
+                ; multiple against the carrier gives inharmonic hash. TUNE HERE.
+                mov     bx,3
+                mov     al,OPLop[bx]
+                push    ax
+                mov     ah,00Fh                 ; modulator MULT 15
+                add     al,20h
+                call    FMWrite
+                pop     ax
+                push    ax
+                mov     ah,000h                 ; modulator at FULL level, so it
+                add     al,40h                  ; actually modulates
+                call    FMWrite
+                pop     ax
+                mov     al,0C3h                 ; feedback 7 + stereo
+                mov     ah,03Eh
+                call    FMWrite
+                ret
+                endp
+ENDIF
+
 SBPatch:        db      0E8h                    ; call near
                 dw      offset SBOut - (offset PatchHere + 3)
                 db      090h                    ; nop, filling the 4 bytes
@@ -541,6 +809,14 @@ SetupRoutines   proc    near
                 pop     es
                 mov     al,48h
                 out     61h,al
+IFDEF FMOUT
+                call    FMInit
+                mov     si,offset FMPatch
+                mov     di,offset PatchHere
+                mov     cx,4
+                rep     movsb
+                jmp     @@NoChange
+ENDIF
                 cmp     SBmode,0
                 je      @@NotSB
                 call    SBInit

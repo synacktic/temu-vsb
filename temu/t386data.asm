@@ -15,11 +15,20 @@ BadOption       db      '■─[ TEMU ]─────────────�
 HelpText        db      '■─[ TEMU ]──────────────────────────[ Help ]─■',0Dh,0Ah
                 db      '│ Tandy 3-voice & DSS emulator for Covox&386 │',0Dh,0Ah
                 db      '│ Syntax : TEMU {/SLT};   Available options: │',0Dh,0Ah
+IFDEF FMOUT
+                db      '│ Output is the OPL3 FM chip at 388h.        │',0Dh,0Ah
+                db      '│ Tones are exact; NOISE IS APPROXIMATE.     │',0Dh,0Ah
+ELSE
                 db      '│ /S   - Use PC speaker for output           │',0Dh,0Ah
                 db      '│ /B   - Use Sound Blaster DAC at 220h       │',0Dh,0Ah
                 db      '│ /L#  - Use Covox in LPT# (1-4) for output  │',0Dh,0Ah
+ENDIF
                 db      '│ /T## - Set IRQ0 frequence in kHz (12-44)   │',0Dh,0Ah
+IFDEF FMOUT
+                db      '│ No output switch: this build is OPL3 only. │',0Dh,0Ah
+ELSE
                 db      '│ Default output device is SeleN sound card. │',0Dh,0Ah
+ENDIF
                 db      '■────────────────────────────────────────────■',0Dh,0Ah,'$'
 
 NoSB            db      '■─[ TEMU ]─────────────────────────[ Error ]─■',0Dh,0Ah

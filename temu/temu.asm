@@ -336,6 +336,7 @@ ROMtable        dw      8
 
 FlipFlop        db      0
 Speaker         db      0
+SBmode          db      0
 Counter         dw      0
 DSSfreqbuff     dw      0
 IRQ0freq        dw      0FFFFh
@@ -348,6 +349,49 @@ VoiceFreq       dw      0,0,0,0
 
                 include Samples.asm
 
+;=============================================================================
+;  Sound Blaster direct-DAC output   (added: /B switch)
+;=============================================================================
+;  Sends the mixed sample to the SB DSP in direct DAC mode instead of to the
+;  PC speaker or a Covox. The SN76496 emulation itself is untouched - this is
+;  the same faithful synthesis, just delivered through a real DAC.
+;
+;  Called from PatchHere, so it MUST be resident: it lives above LastByte.
+;
+;  The ISR preserves only ax, bx, dx and si, so cx is pushed here. Both status
+;  polls are BOUNDED - an unbounded poll inside an interrupt handler is how you
+;  hang a machine with no way back but the power switch.
+;=============================================================================
+
+SBOut           proc    near
+                push    cx
+                mov     ah,al                   ; keep the sample
+                mov     dx,022Ch
+SBcmdPort       equ     word ptr $-2            ; SB base + 0Ch
+                mov     cx,64
+@@Wait1:        in      al,dx                   ; bit 7 set = DSP busy
+                test    al,80h
+                jz      @@Cmd
+                dec     cx
+                jnz     @@Wait1
+                pop     cx                      ; gave up - drop this sample
+                ret
+@@Cmd:          mov     al,10h                  ; DSP command: direct DAC write
+                out     dx,al
+                mov     cx,64
+@@Wait2:        in      al,dx
+                test    al,80h
+                jz      @@Data
+                dec     cx
+                jnz     @@Wait2
+                pop     cx
+                ret
+@@Data:         mov     al,ah
+                out     dx,al
+                pop     cx
+                ret
+                endp
+
 LastByte        label   near
 
 VolumeTable     db      00,01,02,03,04,05,06,08,10,12,14,17,20,23,27,32
@@ -355,6 +399,51 @@ VolumeTable     db      00,01,02,03,04,05,06,08,10,12,14,17,20,23,27,32
 CovoxPatch:     mov     dx,5FE0h
 DACport         equ     word ptr $-2
                 out     dx,al
+
+; The 4 bytes copied over PatchHere for /B. Hand-encoded deliberately: a near
+; call's displacement is relative to its OWN address, so an assembled
+; "call SBOut" sitting here would point somewhere else entirely once copied to
+; PatchHere. This computes the displacement for where it will actually run.
+SBPatch:        db      0E8h                    ; call near
+                dw      offset SBOut - (offset PatchHere + 3)
+                db      090h                    ; nop, filling the 4 bytes
+
+; Reset the DSP and enable its output. A16INIT deliberately leaves the SB
+; speaker OFF (right when nothing is playing digital audio), and direct DAC
+; output stays inaudible until D1h turns it back on.
+SBInit          proc    near
+                mov     dx,0226h                ; base + 6 = reset
+                mov     al,1
+                out     dx,al
+                mov     cx,400
+@@Delay:        in      al,80h                  ; ~1us apiece
+                loop    @@Delay
+                xor     al,al
+                out     dx,al
+
+                mov     dx,022Ah                ; base + Ah = read data
+                mov     cx,0FFFFh
+@@AwaitAA:      in      al,dx
+                cmp     al,0AAh
+                je      @@Ready
+                dec     cx
+                jnz     @@AwaitAA
+                mov     dx,offset NoSB
+                jmp     PrintAndExit
+
+@@Ready:        mov     dx,SBcmdPort
+                mov     cx,0FFFFh
+@@AwaitIdle:    in      al,dx
+                test    al,80h
+                jz      @@Speak
+                dec     cx
+                jnz     @@AwaitIdle
+                mov     dx,offset NoSB
+                jmp     PrintAndExit
+@@Speak:        mov     al,0D1h                 ; speaker (DAC output) ON
+                out     dx,al
+                ret
+                endp
 
 CheckCmdLine    proc    near
                 cld
@@ -378,6 +467,8 @@ CheckCmdLine    proc    near
                 je      @@Covox
                 cmp     al,'T'
                 je      @@IRQ0freq
+                cmp     al,'B'
+                je      @@Blaster
 @@BadOption:    mov     dx,offset BadOption
                 jmp     PrintAndExit
 
@@ -385,6 +476,10 @@ CheckCmdLine    proc    near
                 jmp     PrintAndExit
 
 @@Speaker:      inc     Speaker
+                jmp     @@NextChar
+
+@@Blaster:      mov     SBmode,1
+                mov     Speaker,0               ; no speaker gating in SB mode
                 jmp     @@NextChar
 
 @@Covox:        lodsb
@@ -446,7 +541,15 @@ SetupRoutines   proc    near
                 pop     es
                 mov     al,48h
                 out     61h,al
-                cmp     Speaker,0
+                cmp     SBmode,0
+                je      @@NotSB
+                call    SBInit
+                mov     si,offset SBPatch
+                mov     di,offset PatchHere
+                mov     cx,4
+                rep     movsb
+                jmp     @@NoChange
+@@NotSB:        cmp     Speaker,0
                 jne     @@NoChange
                 mov     si,offset CovoxPatch
                 mov     di,offset PatchHere

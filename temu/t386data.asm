@@ -16,7 +16,13 @@ HelpText        db      '■─[ TEMU ]─────────────�
                 db      '│ Tandy 3-voice & DSS emulator for Covox&386 │',0Dh,0Ah
                 db      '│ Syntax : TEMU {/SLT};   Available options: │',0Dh,0Ah
                 db      '│ /S   - Use PC speaker for output           │',0Dh,0Ah
+                db      '│ /B   - Use Sound Blaster DAC at 220h       │',0Dh,0Ah
                 db      '│ /L#  - Use Covox in LPT# (1-4) for output  │',0Dh,0Ah
                 db      '│ /T## - Set IRQ0 frequence in kHz (12-44)   │',0Dh,0Ah
                 db      '│ Default output device is SeleN sound card. │',0Dh,0Ah
+                db      '■────────────────────────────────────────────■',0Dh,0Ah,'$'
+
+NoSB            db      '■─[ TEMU ]─────────────────────────[ Error ]─■',0Dh,0Ah
+                db      '│ No Sound Blaster DSP answered at 220h      │',0Dh,0Ah
+                db      '│ Run A16INIT first, or check SB_BASE        │',0Dh,0Ah
                 db      '■────────────────────────────────────────────■',0Dh,0Ah,'$'

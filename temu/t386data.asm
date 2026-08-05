@@ -24,11 +24,19 @@ ELSE
                 db      '│ /L#  - Use Covox in LPT# (1-4) for output  │',0Dh,0Ah
 ENDIF
                 db      '│ /T## - Set IRQ0 frequence in kHz (12-44)   │',0Dh,0Ah
+                db      '│ /U   - Unload a resident TEMU              │',0Dh,0Ah
 IFDEF FMOUT
                 db      '│ No output switch: this build is OPL3 only. │',0Dh,0Ah
 ELSE
                 db      '│ Default output device is SeleN sound card. │',0Dh,0Ah
 ENDIF
+                db      '■────────────────────────────────────────────■',0Dh,0Ah,'$'
+
+NotLoaded       db      '■─[ TEMU ]─────────────────────────[ Error ]─■',0Dh,0Ah
+                db      '│ Nothing to unload - TEMU is not resident   │',0Dh,0Ah
+                db      '■────────────────────────────────────────────■',0Dh,0Ah,'$'
+UnloadFailed    db      '■─[ TEMU ]─────────────────────────[ Error ]─■',0Dh,0Ah
+                db      '│ Resident TEMU refused to unload            │',0Dh,0Ah
                 db      '■────────────────────────────────────────────■',0Dh,0Ah,'$'
 
 NoSB            db      '■─[ TEMU ]─────────────────────────[ Error ]─■',0Dh,0Ah

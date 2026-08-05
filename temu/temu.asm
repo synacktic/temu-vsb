@@ -737,6 +737,8 @@ CheckCmdLine    proc    near
                 je      @@IRQ0freq
                 cmp     al,'B'
                 je      @@Blaster
+                cmp     al,'U'
+                je      @@Unload
 @@BadOption:    mov     dx,offset BadOption
                 jmp     PrintAndExit
 
@@ -749,6 +751,27 @@ CheckCmdLine    proc    near
 @@Blaster:      mov     SBmode,1
                 mov     Speaker,0               ; no speaker gating in SB mode
                 jmp     @@NextChar
+
+;  /U asks the ALREADY RESIDENT copy to unload. This instance is an ordinary
+;  real-mode program at this point - CheckCmdLine runs before SwitchToPM - and
+;  under a resident supervisor it is a VM86 guest, so the INT 2Fh below faults
+;  to the supervisor rather than reaching the real IVT. If no supervisor is
+;  loaded the interrupt just travels the normal INT 2Fh chain and AX comes back
+;  unchanged, which is the "not loaded" case.
+@@Unload:       mov     ax,HyperQueryAX
+                mov     bx,HyperMagicBX
+                int     2Fh
+                cmp     ax,HyperHereAX
+                jne     @@NotResident
+                mov     ax,HyperUnloadAX
+                mov     bx,HyperMagicBX
+                int     2Fh
+;  Not reached: the supervisor drops the CPU to real mode, frees its own block
+;  and ends this process. Arriving here means the hypercall was not honoured.
+                mov     dx,offset UnloadFailed
+                jmp     PrintAndExit
+@@NotResident:  mov     dx,offset NotLoaded
+                jmp     PrintAndExit
 
 @@Covox:        lodsb
                 sub     al,'1'

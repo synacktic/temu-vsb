@@ -75,8 +75,29 @@ PatchCS1        equ     word ptr $-2
                 out     021h,al
                 mov     al,cs:IntMask2
                 out     0A1h,al
+                cmp     byte ptr cs:UnloadFlag,0
+                jne     UnloadExit
                 mov     al,bl
                 mov     ah,04Ch
+                int     21h
+
+;  Unload tail. Real mode is back and the IVT, PIC and timer are restored, but
+;  our stack (RMESP) sits inside the block we are about to release - so move to
+;  the unloader's stack first, and touch nothing of our own after the free.
+;  A .COM is loaded with CS = its PSP, so CS is the block to release.
+UnloadExit:     cli
+                mov     ss,word ptr cs:GuestSS
+                mov     sp,word ptr cs:GuestSP
+                sti
+                mov     ax,cs
+                mov     ds,ax
+                mov     es,ax
+                mov     dx,offset UnloadMsg
+                mov     ah,9
+                int     21h
+                mov     ah,49h                  ;release our own memory block
+                int     21h
+                mov     ax,4C00h                ;then end the unloader
                 int     21h
                 endp
 

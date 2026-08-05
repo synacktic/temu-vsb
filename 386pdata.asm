@@ -20,6 +20,12 @@ Temp1           dd      ?                       ;Four
 Temp2           dd      ?                       ; temporary
 Temp3           dd      ?                       ;  variables
 Temp4           dd      ?                       ;   for ISRs
+;************************* Unload support ************************************
+UnloadFlag      db      0                       ;1 = Back2DOS must unload us
+                                                ; instead of merely exiting
+GuestSS         dw      ?                       ;The unloader's stack. We stand
+GuestSP         dw      ?                       ; on it to free our own block.
+UnloadMsg       db      0Dh,0Ah,'V86 supervisor unloaded - CPU is back in real mode.',0Dh,0Ah,'$'
 ;*************************** Debug dump messages *****************************
 UnexpInt        db      '───═══■ Debug interrupt ■═══───',13,10,0
 TaskMsg         db      'TR=',0

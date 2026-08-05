@@ -450,7 +450,19 @@ EndIf
 EndIf						;If StartIOPL<>0
 
 ;***************** This routine emulates an Int nn instruction ***************
-DoIntNN:	push	ecx
+;  Before reflecting the interrupt into the guest's IVT, check for our own
+;  hypercall. The guest's registers are on our stack: EAX at [ebp-4] and EBX at
+;  [ebp-8] (pops below are ebp, ds, ebx, eax - 14 bytes - and ebp = esp+14).
+DoIntNN:	cmp	byte ptr [ebx],2Fh	;INT 2Fh, the multiplex vector?
+		jne	ReflectIntNN
+		cmp	word ptr [ebp-8],HyperMagicBX
+		jne	ReflectIntNN
+		cmp	word ptr [ebp-4],HyperQueryAX
+		je	HyperQuery
+		cmp	word ptr [ebp-4],HyperUnloadAX
+		je	HyperUnload
+
+ReflectIntNN:	push	ecx
 		push	edx
 		push	esi
 		movzx	esi,word ptr [ebp+10h]	;SS
@@ -482,6 +494,30 @@ DoIntNN:	push	ecx
 		pop	ebx
 		pop	eax
 		iretd				; Go, go, go !!!
+
+; Answer "yes, resident" and step the guest past its INT 2Fh. al still holds the
+; instruction length counted by the dispatcher; +1 covers the vector byte.
+HyperQuery:	cbw
+		inc	ax
+		add	[ebp],ax		;advance the guest's IP
+		mov	word ptr [ebp-4],HyperHereAX
+		pop	ebp
+		pop	ds
+		pop	ebx
+		pop	eax
+		iretd
+
+; Tear ourselves down. The guest is never resumed, so its IP is left alone;
+; Back2DOS returns the CPU to real mode and then follows UnloadFlag. Our own
+; variables are reached through ss: here, because the dispatcher pointed ds at
+; the flat selector to read the guest's memory.
+HyperUnload:	mov	ax,[ebp+10h]		;the guest's SS
+		mov	ss:GuestSS,ax
+		mov	ax,[ebp+0Ch]		;the guest's SP
+		mov	ss:GuestSP,ax
+		mov	byte ptr ss:UnloadFlag,1
+		xor	al,al			;exit code for Back2DOS
+		jmp	Back2DOS
 
 ;****************** This routine emulates an Int3 instruction ****************
 DoInt03:	cmp	word ptr [ebp+04h],01234h; Get VM86 CS

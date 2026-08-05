@@ -12,6 +12,15 @@ VM86stack       equ     1         ; VM86 task stack size
 ESPstack        equ     16        ; Stack into which are pushed PL0 ESPs
 ;Debug           equ     1         ; Set to 0 to disable debug dumping
 StartIOPL       equ     3000h     ; Start I/O priviledge level
+
+; Hypercall for unloading the supervisor. A VM86 guest cannot leave V86 mode by
+; itself - only the supervisor can - so an unloader asks via INT 2Fh, which the
+; supervisor already traps on its way to the guest's IVT. BX carries a second
+; magic so a stray INT 2Fh from unrelated software cannot trigger a teardown.
+HyperMagicBX    equ     05638h    ; 'V8' - required in BX for both calls
+HyperQueryAX    equ     0E300h    ; AX: are you resident?  -> AX=FFFFh if yes
+HyperUnloadAX   equ     0E301h    ; AX: unload yourself (does not return)
+HyperHereAX     equ     0FFFFh    ; the reply to HyperQueryAX
 PMinterrupts    equ     0         ; Set to 0 if in protected mode interrupts
                                   ; are disabled - everything will work faster
                                   ; Note: PM interrupts are non-functional

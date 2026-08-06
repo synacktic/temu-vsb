@@ -450,8 +450,12 @@ SBcmdPort       equ     word ptr $-2            ; SB base + 0Ch
                 jz      @@Data
                 dec     cx
                 jnz     @@Wait2
-                pop     cx
-                ret
+;  Falls THROUGH on timeout, deliberately. The command byte is already out, so
+;  the DSP is waiting for its data byte - returning here left it waiting and the
+;  next sample's 10h command got swallowed as this sample's data, after which
+;  the command stream ran permanently one byte out of step and 10h played as a
+;  sample value. Audible as bursts of garbage on loud fast content, and
+;  impossible on /S, which never reaches this routine.
 @@Data:         mov     al,ah
                 out     dx,al
                 pop     cx

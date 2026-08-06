@@ -123,7 +123,7 @@ def render_temu(events, total, timerfreq=80, coeff=5507, voltable=None,
             scale[v][s] = ((s8(s) >> 2) * voltable[v]) >> 5
     inc=[0,0,0]; pos=[0,0,0]; vol=[1,1,1]; vol4=1
     nacc=0; ninc=0; RNG=0x8000; nwhite=0; nreg=0; nhist=0
-    npos=0; nfreq_old=8
+    npos=0; nfreq_old=8; nfix=15
     LV=[-117,-93,0,93,117]
     per=[0,0,0]
     nsamp=int(total/44100*SR)+int(SR)
@@ -149,11 +149,23 @@ def render_temu(events, total, timerfreq=80, coeff=5507, voltable=None,
                 p = (per[2]<<1) if (v&3)==3 else (1<<(5+(v&3)))
                 ninc = 0 if p==0 else min(0xFFFF, (12288*timerfreq)//p)
                 nfreq_old = [8,12,16,24][v & 3]
+                nfix = max(1, (6*timerfreq)//p) if p else 1
         # ---- noise ----
         nb = 0
         if noise=='canned':
             npos = (npos + nfreq_old) & 0xFFFF
             nb = NOISE_TBL[(npos >> 5) & 2047]
+        elif noise=='cannedfix':
+            #  The canned multi-level waveform this pipeline demonstrably handles,
+            #  stepped at MAME's CORRECT rate. The table index advances by
+            #  Freq4/32 per sample, and we want it to advance at the chip's shift
+            #  rate (clock/16)/period, so Freq4 = 6*TimerFreq/period.
+            #  Old values were 8/12/16 - too SLOW for period 32 and 4x too FAST
+            #  for period 128, wrong in opposite directions.
+            npos = (npos + nfix) & 0xFFFF
+            idx = (npos >> 5) & 2047
+            if not nwhite: idx &= 31        # periodic: short repeat -> tonal buzz
+            nb = NOISE_TBL[idx]
         else:
             nacc += ninc
             if nacc > 0xFFFF:
@@ -173,6 +185,38 @@ def render_temu(events, total, timerfreq=80, coeff=5507, voltable=None,
         acc = ((acc + 128) & 0xFF) - 128          # the asm sums signed bytes: it WRAPS
         struct.pack_into('<h', buf, smp*2, acc*256)
     return buf, nsamp, SR
+
+def sbpro_stage(buf, n, filter_on):
+    """DOSBox's Sound Blaster Pro output stage, from sblaster.cpp:
+
+        chan->SetSlewFreq(23000 * chan->freq_d_orig);
+        if (mixer.filter_bypass) chan->SetLowpassFreq(23000);
+        else                     chan->SetLowpassFreq(3800);
+
+    The 3800 Hz figure is not documented by Creative - it is DOSBox's, matched by
+    ear against a real CT1600. This is the stage the model was missing entirely,
+    and it is a brick wall right where Maniac Mansion's noise lives (period 32 is
+    about 3.5 kHz), so leaving it out flattered everything.
+
+    Caveat worth keeping in view: the target card is an OPTi/CS4231 EMULATING a
+    Pro, not a CT1600, so these numbers are a different chip's analogue stage.
+    """
+    import math
+    cut = 3800.0 if filter_on else 23000.0
+    # three cascaded one-poles ~ a gentle higher-order roll-off
+    a = 1.0 - math.exp(-2.0*math.pi*cut/SR_OUT)
+    z = [0.0, 0.0, 0.0]
+    slew = 23000.0 * 2.0 * 32768.0 / SR_OUT      # max change per sample
+    prev = 0.0
+    for i in range(n):
+        v = float(struct.unpack_from('<h', buf, i*2)[0])
+        for k in range(3):
+            z[k] += a*(v - z[k]); v = z[k]
+        d = v - prev                              # slew-rate limit, as SetSlewFreq models
+        if   d >  slew: v = prev + slew
+        elif d < -slew: v = prev - slew
+        prev = v
+        struct.pack_into('<h', buf, i*2, max(-32768, min(32767, int(v))))
 
 def resample_hold(buf, n, sr_in, n_out):
     out=bytearray(n_out*2)
@@ -197,9 +241,10 @@ def rms(buf,n):
 
 ap=argparse.ArgumentParser()
 ap.add_argument('vgm'); ap.add_argument('out')
-ap.add_argument('--noise', default='canned', choices=['canned','lfsr','boxcar'])
+ap.add_argument('--noise', default='canned', choices=['canned','lfsr','boxcar','cannedfix'])
 ap.add_argument('--coeff', type=int, default=5507, help='5507 = V2/flat, 6144 = fixed')
 ap.add_argument('--voltable', default='orig', choices=['orig','2db'])
+ap.add_argument('--sbfilter', action='store_true', help="model the SB Pro 3800 Hz filter (SB_FILTER=on)")
 ap.add_argument('--period0', action='store_true', help='period 0 means 1024')
 ap.add_argument('--T', type=int, default=80, help='TimerFreq (80 = default ~15 kHz)')
 a=ap.parse_args()
@@ -211,6 +256,7 @@ tb, tn, tsr = render_temu(dec, total, timerfreq=a.T, coeff=a.coeff,
                           voltable=(VOL_2DB if a.voltable=='2db' else VOL_ORIG),
                           period0_is_1024=a.period0, noise=a.noise)
 tb2 = resample_hold(tb, tn, tsr, mn)
+sbpro_stage(tb2, mn, a.sbfilter)   # the SB path is on the TEMU ear only
 dcm = dcblock(mb, mn); dct = dcblock(tb2, mn)
 print(f"  DC removed: TEMU {dct:+.0f}, MAME {dcm:+.0f} (MAME's mix is unipolar)")
 print(f"TEMU  model: {tsr:.0f} Hz, noise={a.noise}, coeff={a.coeff}, "

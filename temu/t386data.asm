@@ -18,6 +18,8 @@ HelpText        db      '■─[ TEMU ]─────────────�
 IFDEF FMOUT
                 db      '│ Output is the OPL3 FM chip at 388h.        │',0Dh,0Ah
                 db      '│ Tones are exact; NOISE IS APPROXIMATE.     │',0Dh,0Ah
+                db      '│ /N   - Enable the noise approximation      │',0Dh,0Ah
+                db      '│        (off by default: it is rough)       │',0Dh,0Ah
 ELSE
                 db      '│ /S   - Use PC speaker for output           │',0Dh,0Ah
                 db      '│ /B   - Use Sound Blaster DAC at 220h       │',0Dh,0Ah
@@ -32,6 +34,12 @@ ELSE
 ENDIF
                 db      '■────────────────────────────────────────────■',0Dh,0Ah,'$'
 
+Unloaded        db      '■─[ TEMU ]──────────────────────[ Unloaded ]─■',0Dh,0Ah
+                db      '│ Supervisor removed, CPU back in real mode  │',0Dh,0Ah
+                db      '■────────────────────────────────────────────■',0Dh,0Ah,'$'
+FreeFailed      db      '■─[ TEMU ]─────────────────────────[ Error ]─■',0Dh,0Ah
+                db      '│ Unloaded, but its memory would not free    │',0Dh,0Ah
+                db      '■────────────────────────────────────────────■',0Dh,0Ah,'$'
 NotLoaded       db      '■─[ TEMU ]─────────────────────────[ Error ]─■',0Dh,0Ah
                 db      '│ Nothing to unload - TEMU is not resident   │',0Dh,0Ah
                 db      '■────────────────────────────────────────────■',0Dh,0Ah,'$'

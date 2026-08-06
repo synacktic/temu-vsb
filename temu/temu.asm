@@ -427,6 +427,14 @@ OPLop           db      0,1,2,8
 ; SN steps are 2 dB, OPL steps 0.75 dB.
 OPLvol          db      63,40,37,35,32,29,27,24,21,19,16,13,11,8,5,3,0
 
+; Channel 3 is an approximation of the SN76496 noise generator, and it is OFF
+; unless /N is given. With modulator TL 0 and feedback 7 it did not sound like
+; noise at all - high OPL feedback goes chaotic and produces strong LOW
+; frequency content, a loud slow rumble that buried the three tone channels and
+; retriggered on every write to the noise register. Tones are faithful; this is
+; not, so it no longer spoils them by default.
+NoiseOn         db      0
+
 ;--- write al -> OPL index, ah -> OPL data (primary bank), with settling delay
 FMWrite         proc    near
                 push    dx
@@ -549,13 +557,16 @@ FMUpdate        proc    near
                 mov     bl,2
                 call    FMSetVol
 
-                ; channel 3 - the noise approximation, tracking Freq4
+                ; channel 3 - the noise approximation, only if /N was given
+                cmp     NoiseOn,0
+                je      @@NoNoiseCh
                 mov     bl,3
                 mov     cx,Freq4
                 call    FMSetPitch
                 mov     al,Volume4
                 mov     bl,3
                 call    FMSetVol
+@@NoNoiseCh:
 
                 pop     cx
                 pop     bx
@@ -661,12 +672,12 @@ FMInit          proc    near
                 call    FMWrite
                 pop     ax
                 push    ax
-                mov     ah,000h                 ; modulator at FULL level, so it
-                add     al,40h                  ; actually modulates
+                mov     ah,012h                 ; modulator at a MODERATE level.
+                add     al,40h                  ; TL 0 here was far too much
                 call    FMWrite
                 pop     ax
-                mov     al,0C3h                 ; feedback 7 + stereo
-                mov     ah,03Eh
+                mov     al,0C3h                 ; feedback 3 + stereo. Feedback 7
+                mov     ah,036h                 ; was chaotic, not hissy
                 call    FMWrite
                 ret
                 endp
@@ -713,6 +724,57 @@ SBInit          proc    near
                 ret
                 endp
 
+; Look for /U before anything else touches the CPU. CheckCPU refuses to run
+; when the processor is already in protected mode - it assumes EMM386 or QEMM -
+; but a RESIDENT TEMU puts the CPU in exactly that state, so leaving the check
+; ahead of this made an unload impossible for as long as there was something to
+; unload. Nothing here depends on the CPU type, so it is safe this early.
+CheckUnload     proc    near
+                cld
+                mov     si,81h
+@@Next:         lodsb
+                cmp     al,13
+                je      @@None
+                cmp     al,'/'
+                jne     @@Next
+                lodsb
+                cmp     al,13
+                je      @@None
+                and     al,0DFh
+                cmp     al,'U'
+                je      DoUnloadRequest         ; never returns
+                jmp     @@Next
+@@None:         ret
+                endp
+
+; Ask a resident supervisor to unload. With none there the INT 2Fh simply
+; travels the ordinary multiplex chain and AX comes back unchanged.
+DoUnloadRequest proc    near
+                mov     ax,HyperQueryAX
+                mov     bx,HyperMagicBX
+                int     2Fh
+                cmp     ax,HyperHereAX
+                jne     @@NotResident
+                mov     ax,HyperUnloadAX
+                mov     bx,HyperMagicBX
+                int     2Fh
+;  We come back here IN REAL MODE, resumed by the supervisor, with AX holding
+;  the segment of its now-orphaned block. Releasing it is our job because we are
+;  not the memory being released.
+                push    cs                      ;the supervisor did not preserve
+                pop     ds                      ; our segment registers
+                mov     es,ax
+                mov     ah,49h
+                int     21h
+                jc      @@FreeFailed
+                mov     dx,offset Unloaded
+                jmp     PrintAndExit
+@@FreeFailed:   mov     dx,offset FreeFailed
+                jmp     PrintAndExit
+@@NotResident:  mov     dx,offset NotLoaded
+                jmp     PrintAndExit
+                endp
+
 CheckCmdLine    proc    near
                 cld
                 mov     si,81h
@@ -739,6 +801,10 @@ CheckCmdLine    proc    near
                 je      @@Blaster
                 cmp     al,'U'
                 je      @@Unload
+IFDEF FMOUT
+                cmp     al,'N'
+                je      @@Noise
+ENDIF
 @@BadOption:    mov     dx,offset BadOption
                 jmp     PrintAndExit
 
@@ -758,20 +824,12 @@ CheckCmdLine    proc    near
 ;  to the supervisor rather than reaching the real IVT. If no supervisor is
 ;  loaded the interrupt just travels the normal INT 2Fh chain and AX comes back
 ;  unchanged, which is the "not loaded" case.
-@@Unload:       mov     ax,HyperQueryAX
-                mov     bx,HyperMagicBX
-                int     2Fh
-                cmp     ax,HyperHereAX
-                jne     @@NotResident
-                mov     ax,HyperUnloadAX
-                mov     bx,HyperMagicBX
-                int     2Fh
-;  Not reached: the supervisor drops the CPU to real mode, frees its own block
-;  and ends this process. Arriving here means the hypercall was not honoured.
-                mov     dx,offset UnloadFailed
-                jmp     PrintAndExit
-@@NotResident:  mov     dx,offset NotLoaded
-                jmp     PrintAndExit
+@@Unload:       jmp     DoUnloadRequest
+
+IFDEF FMOUT
+@@Noise:        mov     NoiseOn,1
+                jmp     @@NextChar
+ENDIF
 
 @@Covox:        lodsb
                 sub     al,'1'
@@ -902,7 +960,8 @@ ENDIF
                 retn
                 endp
 
-Init:           call    CheckCPU
+Init:           call    CheckUnload             ; before CheckCPU: see below
+                call    CheckCPU
                 call    CheckCmdLine
                 call    SetupRoutines
                 call    SwitchToPM

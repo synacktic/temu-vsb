@@ -511,9 +511,21 @@ HyperQuery:	cbw
 ; Back2DOS returns the CPU to real mode and then follows UnloadFlag. Our own
 ; variables are reached through ss: here, because the dispatcher pointed ds at
 ; the flat selector to read the guest's memory.
-HyperUnload:	mov	ax,[ebp+10h]		;the guest's SS
+; Tear ourselves down, then RESUME THE UNLOADER in real mode. It must be the one
+; to release our memory: the first attempt freed the block from code executing
+; inside it and then terminated, which printed correctly and survived one
+; command before the machine died - DOS handed the hole straight back to NDOS.
+; So capture the full resume point here and let Back2DOS return control.
+HyperUnload:	cbw				;al = instruction length so far
+		inc	ax			;+1 for the vector byte
+		add	[ebp],ax		;resume AFTER the INT 2Fh
+		mov	ax,[ebp]
+		mov	ss:GuestIP,ax
+		mov	ax,[ebp+04h]
+		mov	ss:GuestCS,ax
+		mov	ax,[ebp+10h]
 		mov	ss:GuestSS,ax
-		mov	ax,[ebp+0Ch]		;the guest's SP
+		mov	ax,[ebp+0Ch]
 		mov	ss:GuestSP,ax
 		mov	byte ptr ss:UnloadFlag,1
 		xor	al,al			;exit code for Back2DOS

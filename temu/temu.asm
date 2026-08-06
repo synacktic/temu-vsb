@@ -577,7 +577,15 @@ ENDIF
 
 LastByte        label   near
 
-VolumeTable     db      00,01,02,03,04,05,06,08,10,12,14,17,20,23,27,32
+; Channel amplitude per SN76496 attenuation step. Index is 15-attenuation,
+; because Register1 stores 16-attenuation and that byte becomes the high byte
+; of the ScaleTable index (page = Volume-1).
+;
+; The SN76496 attenuator is a flat 2 dB per step. The original table was not:
+; its top steps were about 1.5 dB and its bottom ones 2.5, 3.5 and 6 dB, which
+; left the middle of the range up to 4 dB TOO LOUD and compressed the music's
+; dynamics. This is 32*10^(-2*att/20), rounded.
+VolumeTable     db      00,01,02,02,03,03,04,05,06,08,10,13,16,20,25,32
 
 CovoxPatch:     mov     dx,5FE0h
 DACport         equ     word ptr $-2

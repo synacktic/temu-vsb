@@ -285,12 +285,21 @@ Sound           proc    near
                 mov     bh,0
                 mov     LastChannel,bx
                 mov     bx,[bx+offset FreqOffs]
+
+;  A period register written as 0 means 1024 - the LOWEST note the chip can
+;  make - not silence. MAME: "if ((m_register[r] != 0) || m_sega_style_psg)
+;  m_period[c] = m_register[r]; else m_period[c] = 0x400;". Falling through to
+;  the MinFreq test below silenced it instead, which simply lost those notes.
+                or      ax,ax
+                jnz     @@NotZero
+                mov     ax,400h
+@@NotZero:
                 cmp     ax,13
 MinFreq         equ     word ptr $-2
                 ja      @@Compute
                 jmp     @@Zero
 @@Compute:      mov     cx,ax
-                mov     ax,1583h
+                mov     ax,1800h
                 mul     TimerFreq
                 div     cx
                 mov     [bx],ax
@@ -876,9 +885,10 @@ ENDIF
                 mov     ax,1000
                 mul     bx
                 xchg    ax,bx
-                mov     dx,00014h
-                mov     ax,04F38h
-                div     bx
+                mov     dx,00012h               ; 1,193,182 = the real PIT rate
+                mov     ax,034DEh               ; (14.31818 MHz / 12). Was
+                div     bx                      ; 1,331,000, so /T under-set the
+                                                ; rate by 10.4% as well
                 mov     TimerFreq,ax
                 dec     si
                 jmp     @@NextChar
@@ -942,7 +952,7 @@ ENDIF
                 mov     Freq3,ax
                 mov     Freq4,ax
 
-                mov     ax,1583h
+                mov     ax,1800h
                 mul     TimerFreq
                 inc     dx
                 shl     dx,1

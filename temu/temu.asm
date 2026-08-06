@@ -207,19 +207,23 @@ OutC0_AL        proc    near
                 mov     cl,3
                 shr     bl,cl
                 and     bx,0Eh
+                mov     LastReg,bl              ; register*2, ANY type - see below
                 jmp     [bx+offset JumpTable]
 
-@@SecondByte:   mov     bx,LastChannel
-                mov     ah,0
-                mov     cl,4
-                shl     ax,cl
-                mov     dl,[bx+offset VoiceFreq]
-                and     dl,15
-                or      al,dl
-                and     ax,3FFh
-                mov     word ptr [bx+offset VoiceFreq],ax
-                call    Sound
-                jmp     @@Exit
+; A data byte (bit 7 clear) updates whichever register was latched last - of
+; ANY type. MAME:
+;     if (data & 0x80) { r = (data & 0x70) >> 4; m_last_register = r; }
+;     else             { r = m_last_register; }
+; This used to read LastChannel, which is only written inside Sound and so only
+; ever names a TONE channel, and it always applied the byte as frequency high
+; bits. A data byte following a volume or noise latch therefore corrupted a tone
+; channel's period. Measured on real hardware during Maniac Mansion's intro: 670
+; data bytes against only 465 tone latches, smallest period 1 where the music
+; never goes below 110, and 319 channels silenced where the reference score
+; predicts 3. Those were the missing notes.
+@@SecondByte:   mov     bl,LastReg
+                mov     bh,0
+                jmp     [bx+offset DataTable]
 
 Register0:      inc     SNTone
                       and     ax,0Fh
@@ -284,6 +288,32 @@ IFDEF FMOUT
 ENDIF
                 pop     cx
                 ret
+
+; Volume and noise data bytes reuse the latch handlers unchanged: for those
+; registers the chip takes the value from the low nibble either way. Only the
+; tone registers differ, because a latch carries the low 4 bits of the period
+; and a data byte carries the high 6.
+DataTable:      dw      offset DToneA,   offset Register1
+                dw      offset DToneB,   offset Register3
+                dw      offset DToneC,   offset Register5
+                dw      offset Register6,offset Register7
+
+DToneA:         mov     bl,0
+                jmp     short DTone
+DToneB:         mov     bl,2
+                jmp     short DTone
+DToneC:         mov     bl,4
+DTone:          mov     bh,0
+                mov     ah,0
+                mov     cl,4
+                shl     ax,cl                   ; data<<4 = the high 6 bits
+                mov     dl,[bx+offset VoiceFreq]
+                and     dl,15                   ; keep the latched low nibble
+                or      al,dl
+                and     ax,3FFh
+                mov     word ptr [bx+offset VoiceFreq],ax
+                call    Sound
+                jmp     @@Exit
 
 JumpTable:      dw      offset Register0,offset Register1
                 dw      offset Register2,offset Register3
@@ -615,6 +645,7 @@ ENDIF
 ;  The point is to tell "TEMU is dropping notes" apart from "the game never
 ;  asked for them", which no amount of listening can settle.
 ;=============================================================================
+LastReg         db      0               ; last latched register * 2
 SNWrites        dw      0               ; bytes written to port C0h
 SNLatch         dw      0               ; latch bytes (bit 7 set)
 SNData          dw      0               ; data bytes (bit 7 clear)

@@ -64,7 +64,14 @@ def render_mame(events, total, mask=0x8000, tap1=0x02, tap2=0x20, ncr=True, nega
     vt[15]=0
     period=[0x400,0x400,0x400,0]; count=[0]*4; outp=[0]*4
     RNG=mask; reg6=0
-    for i in range(4): vol[i]=vt[0]
+    #  Start SILENT. MAME's reset leaves every channel at attenuation 0 - i.e.
+    #  loudest - with the noise period at 0, which reloads its counter to 1 and
+    #  runs the LFSR at the full 223 kHz chip rate. In a real machine the driver
+    #  writes volumes before anything is heard, but a VGM may not write for
+    #  seconds (Maniac Mansion's first write is 4.5 s in), so rendering from
+    #  MAME's literal reset state produces seconds of full-volume broadband
+    #  garbage. Every VGM player starts the attenuators off instead.
+    for i in range(4): vol[i]=vt[15]
     buf=bytearray(int(total/44100*SR_OUT+SR_OUT)*2)
     n=len(buf)//2
     ei=0; acc=0.0; step=csr/SR_OUT

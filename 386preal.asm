@@ -219,6 +219,7 @@ SwitchToPM      proc    near
                 mov     word ptr HIntFrame.i30fs,fs
                 mov     word ptr HIntFrame.i30gs,gs
                 mov     PatchCS1,cs
+                mov     ResidentSeg,cs          ; for the INT 2Fh hypercall
                 mov     PatchCS2,cs
 If PMinterrupts EQ 1
                 mov     PatchSS1,ss

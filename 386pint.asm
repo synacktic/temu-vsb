@@ -501,6 +501,8 @@ HyperQuery:	cbw
 		inc	ax
 		add	[ebp],ax		;advance the guest's IP
 		mov	word ptr [ebp-4],HyperHereAX
+		mov	ax,ss:ResidentSeg	;guest BX = where we live, so a
+		mov	word ptr [ebp-8],ax	; caller can read our counters
 		pop	ebp
 		pop	ds
 		pop	ebx

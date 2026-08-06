@@ -194,6 +194,13 @@ OutC0_AL        proc    near
                 mov     bx,@gdData
                 mov     ds,bx
 
+                inc     SNWrites
+                test    al,80h
+                jz      @@CountData
+                inc     SNLatch
+                jmp     @@Counted
+@@CountData:    inc     SNData
+@@Counted:
                 test    al,80h
                 jz      @@SecondByte
                 mov     bl,al
@@ -214,52 +221,60 @@ OutC0_AL        proc    near
                 call    Sound
                 jmp     @@Exit
 
-Register0:      and     ax,0Fh
+Register0:      inc     SNTone
+                      and     ax,0Fh
                 mov     bx,VoiceFreq[0]
                 and     bx,3F0h
                 or      ax,bx
                 mov     bl,0
                 mov     VoiceFreq[0],ax
                 call    Sound
-                jmp     short @@Exit
-Register1:      and     ax,0Fh
+                jmp     @@Exit
+Register1:      inc     SNVol
+                      and     ax,0Fh
                 xor     al,0Fh
                 inc     al
                 mov     Volume1,al
-                jmp     short @@Exit
-Register2:      and     ax,0Fh
+                jmp     @@Exit
+Register2:      inc     SNTone
+                      and     ax,0Fh
                 mov     bx,VoiceFreq[2]
                 and     bx,3F0h
                 or      ax,bx
                 mov     bl,2
                 mov     VoiceFreq[2],ax
                 call    Sound
-                jmp     short @@Exit
-Register3:      and     al,0Fh
+                jmp     @@Exit
+Register3:      inc     SNVol
+                      and     al,0Fh
                 xor     al,0Fh
                 inc     al
                 mov     Volume2,al
-                jmp     short @@Exit
-Register4:      and     ax,0Fh
+                jmp     @@Exit
+Register4:      inc     SNTone
+                      and     ax,0Fh
                 mov     bx,VoiceFreq[4]
                 and     bx,3F0h
                 or      ax,bx
                 mov     bl,4
                 mov     VoiceFreq[4],ax
                 call    Sound
-                jmp     short @@Exit
-Register5:      and     al,0Fh
+                jmp     @@Exit
+Register5:      inc     SNVol
+                      and     al,0Fh
                 xor     al,0Fh
                 inc     al
                 mov     Volume3,al
-                jmp     short @@Exit
-Register6:      and     ax,03h
+                jmp     @@Exit
+Register6:      inc     SNNoise
+                      and     ax,03h
                 mov     bx,ax
                 shl     bx,1
                 mov     ax,[bx+offset NoiseFreq]
                 mov     Freq4,ax
-                jmp     short @@Exit
-Register7:      and     al,0Fh
+                jmp     @@Exit
+Register7:      inc     SNVol
+                      and     al,0Fh
                 xor     al,0Fh
                 inc     al
                 mov     Volume4,al
@@ -292,8 +307,15 @@ Sound           proc    near
 ;  the MinFreq test below silenced it instead, which simply lost those notes.
                 or      ax,ax
                 jnz     @@NotZero
+                inc     SNZeroPeriod
                 mov     ax,400h
-@@NotZero:
+@@NotZero:      cmp     ax,SNMinPeriod
+                jae     @@NotMin
+                mov     SNMinPeriod,ax
+@@NotMin:       cmp     ax,SNMaxPeriod
+                jbe     @@NotMax
+                mov     SNMaxPeriod,ax
+@@NotMax:
                 cmp     ax,13
 MinFreq         equ     word ptr $-2
                 ja      @@Compute
@@ -304,7 +326,8 @@ MinFreq         equ     word ptr $-2
                 div     cx
                 mov     [bx],ax
                 retn
-@@Zero:         xor     ax,ax
+@@Zero:         inc     SNSilenced
+                xor     ax,ax
                 mov     [bx],ax
                 retn
 Sound           endp
@@ -443,6 +466,8 @@ OPLvol          db      63,40,37,35,32,29,27,24,21,19,16,13,11,8,5,3,0
 ; retriggered on every write to the noise register. Tones are faithful; this is
 ; not, so it no longer spoils them by default.
 NoiseOn         db      0
+
+
 
 ;--- write al -> OPL index, ah -> OPL data (primary bank), with settling delay
 FMWrite         proc    near
@@ -583,6 +608,23 @@ FMUpdate        proc    near
                 ret
                 endp
 ENDIF
+
+;=============================================================================
+;  Instrumentation. Read out with "TEMUSB /I" while the resident copy is still
+;  loaded - it asks the supervisor for its segment and reads these directly.
+;  The point is to tell "TEMU is dropping notes" apart from "the game never
+;  asked for them", which no amount of listening can settle.
+;=============================================================================
+SNWrites        dw      0               ; bytes written to port C0h
+SNLatch         dw      0               ; latch bytes (bit 7 set)
+SNData          dw      0               ; data bytes (bit 7 clear)
+SNTone          dw      0               ; tone period writes
+SNVol           dw      0               ; volume writes
+SNNoise         dw      0               ; noise-control writes
+SNSilenced      dw      0               ; times Sound() forced a channel silent
+SNZeroPeriod    dw      0               ; periods written as 0 (now -> 1024)
+SNMinPeriod     dw      0FFFFh          ; smallest period seen
+SNMaxPeriod     dw      0               ; largest period seen
 
 LastByte        label   near
 
@@ -760,9 +802,101 @@ CheckUnload     proc    near
                 and     al,0DFh
                 cmp     al,'U'
                 je      DoUnloadRequest         ; never returns
+                cmp     al,'I'
+                je      DoStatsRequest          ; never returns
                 jmp     @@Next
 @@None:         ret
                 endp
+
+; Print the resident copy's counters. Like /U this must run before CheckCPU,
+; which refuses to proceed when the CPU is already in protected mode - exactly
+; the state a resident TEMU creates.
+DoStatsRequest  proc    near
+                mov     ax,HyperQueryAX
+                mov     bx,HyperMagicBX
+                int     2Fh
+                cmp     ax,HyperHereAX
+                jne     @@NotRes
+                push    cs
+                pop     ds
+                mov     es,bx                   ; the resident copy
+                mov     dx,offset StatsHdr
+                mov     ah,9
+                int     21h
+                mov     si,offset LblWrites
+                mov     ax,es:SNWrites
+                call    PutStat
+                mov     si,offset LblLatch
+                mov     ax,es:SNLatch
+                call    PutStat
+                mov     si,offset LblData
+                mov     ax,es:SNData
+                call    PutStat
+                mov     si,offset LblTone
+                mov     ax,es:SNTone
+                call    PutStat
+                mov     si,offset LblVol
+                mov     ax,es:SNVol
+                call    PutStat
+                mov     si,offset LblNoise
+                mov     ax,es:SNNoise
+                call    PutStat
+                mov     si,offset LblSilenced
+                mov     ax,es:SNSilenced
+                call    PutStat
+                mov     si,offset LblZero
+                mov     ax,es:SNZeroPeriod
+                call    PutStat
+                mov     si,offset LblMin
+                mov     ax,es:SNMinPeriod
+                call    PutStat
+                mov     si,offset LblMax
+                mov     ax,es:SNMaxPeriod
+                call    PutStat
+                mov     ax,4C00h
+                int     21h
+@@NotRes:       mov     dx,offset NotLoaded
+                jmp     PrintAndExit
+                endp
+
+; ds:si -> a $-terminated caption, ax = value. Prints "caption HHHH".
+PutStat         proc    near
+                push    ax
+                mov     dx,si
+                mov     ah,9
+                int     21h
+                pop     ax
+                mov     di,offset HexBuf
+                mov     cx,4
+@@Digit:        rol     ax,4
+                push    ax
+                and     al,0Fh
+                add     al,'0'
+                cmp     al,'9'
+                jbe     @@Store
+                add     al,7
+@@Store:        mov     [di],al
+                inc     di
+                pop     ax
+                loop    @@Digit
+                mov     dx,offset HexBuf
+                mov     ah,9
+                int     21h
+                ret
+                endp
+
+StatsHdr        db      0Dh,0Ah,'TEMU counters (hex), since it was loaded:',0Dh,0Ah,'$'
+LblWrites       db      '  writes to port C0h .. $'
+LblLatch        db      '  latch bytes ........ $'
+LblData         db      '  data bytes ......... $'
+LblTone         db      '  tone period writes . $'
+LblVol          db      '  volume writes ...... $'
+LblNoise        db      '  noise ctrl writes .. $'
+LblSilenced     db      '  CHANNELS SILENCED .. $'
+LblZero         db      '  period 0 written ... $'
+LblMin          db      '  smallest period .... $'
+LblMax          db      '  largest period ..... $'
+HexBuf          db      '0000',0Dh,0Ah,'$'
 
 ; Ask a resident supervisor to unload. With none there the INT 2Fh simply
 ; travels the ordinary multiplex chain and AX comes back unchanged.

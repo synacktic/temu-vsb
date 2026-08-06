@@ -23,6 +23,8 @@ Temp4           dd      ?                       ;   for ISRs
 ;************************* Unload support ************************************
 UnloadFlag      db      0                       ;1 = Back2DOS must unload us
                                                 ; instead of merely exiting
+ResidentSeg     dw      ?                       ;Our real-mode segment, handed
+                                                ; to callers by the hypercall
 GuestCS         dw      ?                       ;Where to resume the unloader
 GuestIP         dw      ?                       ; once real mode is back
 GuestSS         dw      ?                       ;and on which stack

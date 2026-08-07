@@ -50,18 +50,39 @@ DSSfrequence    equ     word ptr $-2
                 and     bx,DSSbufferMask
                 mov     BuffStart,bx
 
-@@DSSsilence:   mov     bx,Low offset ScaleTable
+@@DSSsilence:   add     word ptr NoiseAcc,1234h
+NoiseInc        equ     word ptr $-2
+                jnc     @@NoShift
+                mov     dx,NoiseLFSR
+                mov     al,dl
+                and     al,002h
+                jz      @@T1done
+                mov     al,1
+@@T1done:       cmp     NoiseWhite,0
+                je      @@Feed
+                test    dl,020h
+                jnz     @@Feed
+                xor     al,1
+@@Feed:         shr     dx,1
+                or      al,al
+                jz      @@NoBit
+                or      dx,08000h
+@@NoBit:        mov     NoiseLFSR,dx
+
+@@NoShift:      mov     si,0
+Position4       equ     word ptr $-2
+
+                mov     bx,Low offset ScaleTable
 Volume4         equ     byte ptr $-1
                 cmp     bh,1
                 jbe     @@NoNoise
-
-;*** Compute noise if enabled ***
-                mov     si,0
-Position4       equ     word ptr $-2
-                shr     si,5
-                mov     al,NoiseSample[si]
-                xlat
+                mov     al,058h               ; amplitude 88: the LFSR's
+                test    byte ptr NoiseLFSR,1    ; spectrum was already right;
+                jnz     @@NHigh                 ; only its level was wrong
+                mov     al,0A8h
+@@NHigh:        xlat
                 mov     ah,al
+
 
 @@NoNoise:      mov     si,0
 Position1       equ     word ptr $-2
@@ -271,11 +292,43 @@ Register5:      inc     SNVol
                 mov     Volume3,al
                 jmp     @@Exit
 Register6:      inc     SNNoise
-                      and     ax,03h
-                mov     bx,ax
-                shl     bx,1
-                mov     ax,[bx+offset NoiseFreq]
-                mov     Freq4,ax
+                mov     dl,al
+                and     dl,07h
+                mov     dh,NoiseReg
+                xor     dh,dl
+                test    dh,04h
+                jz      @@SameMode
+                mov     word ptr NoiseLFSR,08000h
+@@SameMode:     mov     NoiseReg,dl
+                mov     al,dl
+                and     al,04h
+                mov     NoiseWhite,al
+                mov     al,dl
+                and     al,03h
+                cmp     al,3
+                je      @@TrackTone2
+                mov     cl,al
+                add     cl,5
+                mov     ax,1
+                shl     ax,cl
+                jmp     @@GotPeriod
+@@TrackTone2:   mov     ax,VoiceFreq[4]
+                shl     ax,1
+@@GotPeriod:    mov     NoisePeriod,ax
+                or      ax,ax
+                jz      @@NoiseSilent
+                mov     cx,ax
+                mov     ax,3000h
+                mul     TimerFreq
+                cmp     dx,cx
+                jb      @@SafeDiv
+                mov     ax,0FFFFh
+                jmp     @@StoreInc
+@@SafeDiv:      div     cx
+@@StoreInc:     mov     NoiseInc,ax
+                jmp     @@Exit
+@@NoiseSilent:  mov     word ptr NoiseInc,0
+                mov     word ptr NoisePeriod,0
                 jmp     @@Exit
 Register7:      inc     SNVol
                       and     al,0Fh
@@ -320,6 +373,11 @@ JumpTable:      dw      offset Register0,offset Register1
                 dw      offset Register4,offset Register5
                 dw      offset Register6,offset Register7
 NoiseFreq       dw      0008h,000Ch,0010h,0018h
+NoiseLFSR       dw      08000h
+NoiseAcc        dw      0
+NoiseWhite      db      0
+NoiseReg        db      0
+NoisePeriod     dw      0
 OutC0_AL        endp
 
 Sound           proc    near

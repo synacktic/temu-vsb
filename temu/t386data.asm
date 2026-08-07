@@ -9,38 +9,28 @@ Header          db      '■─[ TEMU ]─────────────�
                 db      '│ (C)opyright >',??date,'< by FRIENDS software │',0Dh,0Ah
                 db      '│ Version 3.03              TEMU /? for help │',0Dh,0Ah
                 db      '■────────────────────────────────────────────■',0Dh,0Ah,'$'
+ReconfOK        db      'TEMU reconfigured.',0Dh,0Ah,'$'
+NoResident      db      'No resident TEMU to reconfigure.',0Dh,0Ah,'$'
 BadOption       db      '■─[ TEMU ]─────────────────────────[ Error ]─■',0Dh,0Ah
                 db      '│  Invalid option - see below legal options  │',0Dh,0Ah
                 db      '■────────────────────────────────────────────■',0Dh,0Ah
 HelpText        db      '■─[ TEMU ]──────────────────────────[ Help ]─■',0Dh,0Ah
                 db      '│ Tandy 3-voice & DSS emulator for Covox&386 │',0Dh,0Ah
                 db      '│ Syntax : TEMU {/SLT};   Available options: │',0Dh,0Ah
-IFDEF FMOUT
-IFDEF HYBRID
-                db      '│ Tones go to the OPL FM chip at 388h,       │',0Dh,0Ah
-                db      '│ noise to the Sound Blaster DAC. Both       │',0Dh,0Ah
-                db      '│ chips are required. No /N or /A.           │',0Dh,0Ah
-ELSE
-                db      '│ Output is the OPL FM chip at 388h.         │',0Dh,0Ah
-                db      '│ Tones exact. Noise is a SIMULATION:        │',0Dh,0Ah
-                db      '│ the snare from OPL rhythm mode.            │',0Dh,0Ah
-                db      '│ /N   - Enable the noise channel            │',0Dh,0Ah
-                db      '│ /A   - OPL2 (AdLib) output, no OPL3        │',0Dh,0Ah
-                db      '│ /R   - noise follows the rate (A/B)        │',0Dh,0Ah
-                db      '│ /F   - freeze the noise phase (A/B)        │',0Dh,0Ah
-ENDIF
-ELSE
-                db      '│ /S   - Use PC speaker for output           │',0Dh,0Ah
-                db      '│ /B   - Use Sound Blaster DAC at 220h       │',0Dh,0Ah
-                db      '│ /L#  - Use Covox in LPT# (1-4) for output  │',0Dh,0Ah
-ENDIF
-                db      '│ /T## - Set IRQ0 frequence in kHz (12-44)   │',0Dh,0Ah
-                db      '│ /U   - Unload a resident TEMU              │',0Dh,0Ah
-IFDEF FMOUT
-                db      '│ No output switch: this build is OPL3 only. │',0Dh,0Ah
-ELSE
-                db      '│ Default output device is SeleN sound card. │',0Dh,0Ah
-ENDIF
+                db      '│ Output   /B[xxx] SoundBlaster DAC (220h)   │',0Dh,0Ah
+                db      '│          /S      PC speaker                │',0Dh,0Ah
+                db      '│          /L#     Covox on LPT# (1-4)       │',0Dh,0Ah
+                db      '│          /O      OPL FM chip at 388h       │',0Dh,0Ah
+                db      '│          /Y      hybrid: OPL tones,        │',0Dh,0Ah
+                db      '│                  noise on the DAC          │',0Dh,0Ah
+                db      '│ Noise    /W      original sample table     │',0Dh,0Ah
+                db      '│          (default is the LFSR)             │',0Dh,0Ah
+                db      '│ Chip     /C      SN76496 as in a PCjr      │',0Dh,0Ah
+                db      '│          (default NCR8496, as Tandy)       │',0Dh,0Ah
+                db      '│ OPL only /N enable  /A OPL2  /F freeze     │',0Dh,0Ah
+                db      '│          /P parked  /R follow the rate     │',0Dh,0Ah
+                db      '│ Timing   /T##    IRQ0 rate, kHz (12-44)    │',0Dh,0Ah
+                db      '│ Resident /Z reconfigure   /U unload        │',0Dh,0Ah
                 db      '■────────────────────────────────────────────■',0Dh,0Ah,'$'
 
 Unloaded        db      '■─[ TEMU ]──────────────────────[ Unloaded ]─■',0Dh,0Ah

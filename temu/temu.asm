@@ -53,21 +53,26 @@ DSSfrequence    equ     word ptr $-2
 @@DSSsilence:   add     word ptr NoiseAcc,1234h
 NoiseInc        equ     word ptr $-2
                 jnc     @@NoShift
-                mov     dx,NoiseLFSR
-                mov     al,dl
-                and     al,002h
+                mov     edx,NoiseLFSR
+                xor     al,al
+                test    dl,002h                 ; tap 1
+NoiseTap1       equ     byte ptr $-1
                 jz      @@T1done
-                mov     al,1
-@@T1done:       cmp     NoiseWhite,0
-                je      @@Feed
-                test    dl,020h
-                jnz     @@Feed
+                inc     al
+@@T1done:       cmp     NoiseWhite,0            ; periodic uses tap 1 alone, on
+                je      @@Feed                  ; both chips
+                test    dl,020h                 ; tap 2
+NoiseTap2       equ     byte ptr $-1
+                jz      @@T2done
                 xor     al,1
-@@Feed:         shr     dx,1
-                or      al,al
+@@T2done:       xor     al,1                    ; NCR feeds back XNOR, the TI
+NoiseInvert     equ     byte ptr $-1            ; parts XOR - one inversion apart
+@@Feed:         shr     edx,1
+                test    al,1
                 jz      @@NoBit
-                or      dx,08000h
-@@NoBit:        mov     NoiseLFSR,dx
+                or      edx,000008000h          ; feedback bit: 8000h on the NCR
+NoiseFbMask     equ     dword ptr $-4           ; 10000h on the SN76496
+@@NoBit:        mov     NoiseLFSR,edx
 
 @@NoShift:      mov     si,0
 Position4       equ     word ptr $-2
@@ -76,21 +81,30 @@ Position4       equ     word ptr $-2
 Volume4         equ     byte ptr $-1
                 cmp     bh,1
                 jbe     @@NoNoise
+                cmp     NoiseImpl,0             ; /W selects the canned table
+                jne     @@TableNoise
                 mov     al,058h               ; amplitude 88: the LFSR's
                 test    byte ptr NoiseLFSR,1    ; spectrum was already right;
                 jnz     @@NHigh                 ; only its level was wrong
                 mov     al,0A8h
 @@NHigh:        xlat
-                mov     ah,al
-IFDEF HYBRID
-                jmp     short MixDone           ; al already holds the noise
-ENDIF
+                jmp     short @@NoiseDone
+@@TableNoise:   shr     si,5                    ; si is Position4, advanced by
+                mov     al,NoiseSample[si]      ; Freq4 below
+                xlat
+@@NoiseDone:    mov     ah,al
+NoisePatch:     nop                             ; hybrid: jmp short MixDone -
+                nop                             ; al already holds the noise
+                nop
+                nop
 
 @@NoNoise:
-IFDEF HYBRID
-                xor     al,al                   ; the tone channels are on the
-                jmp     short MixDone           ; OPL in this build; silence is
-ENDIF                                           ; 0 here, 80h after the flip.
+TonePatch:      nop                             ; hybrid: xor al,al / jmp MixDone
+                nop                             ; - the tones are on the OPL.
+                nop                             ; A slot of its OWN: patching the
+                nop                             ; instruction below would land on
+                                                ; Position1, which the phase
+                                                ; advance rewrites every tick.
 ;  The tone code below is still ASSEMBLED in the hybrid, and deliberately so:
 ;  Position1..3, Freq1..3 and Volume1..3 are all declared by it, with "equ ...
 ;  $-1" pointing INTO these instructions, and both the phase advance further
@@ -262,11 +276,13 @@ ENDIF
 ; predicts 3. Those were the missing notes.
 @@SecondByte:   mov     bl,LastReg
                 mov     bh,0
+                cmp     ChipIsSN,0              ; a TI part applies these
+                jne     @@TakeData
                 test    bl,2                    ; registers 1, 3, 5 and 7 -
                 jnz     @@IgnoreData            ; LastReg is register*2, so the
                 cmp     bl,12                   ; odd ones have bit 1 set
                 je      @@IgnoreData            ; and register 6
-                jmp     [bx+offset DataTable]
+@@TakeData:     jmp     [bx+offset DataTable]
 
 ;  An NCR8496 IGNORES a data byte - bit 7 clear - addressed to the volume
 ;  registers or to the noise control register. Only the tone periods take a
@@ -371,12 +387,23 @@ IFDEF INSTR
 ENDIF
                 mov     dl,al
                 and     dl,07h
-                mov     dh,NoiseReg
-                xor     dh,dl
+                cmp     ChipIsSN,0              ; the TI parts reset the shift
+                jne     @@DoReset               ; register on any write here;
+                mov     dh,NoiseReg             ; the NCR only when bit 2 of the
+                xor     dh,dl                   ; mode actually changes
                 test    dh,04h
                 jz      @@SameMode
-                mov     word ptr NoiseLFSR,08000h
+@@DoReset:
+                mov     eax,NoiseResetVal
+                mov     NoiseLFSR,eax
 @@SameMode:     mov     NoiseReg,dl
+                mov     al,dl
+                and     al,03h                  ; the canned table runs off the
+                mov     bl,al                   ; original phase increment, so
+                xor     bh,bh                   ; keep Freq4 current for /W even
+                shl     bx,1                    ; when the LFSR is in use
+                mov     ax,[bx+offset NoiseFreq]
+                mov     Freq4,ax
                 mov     al,dl
                 and     al,04h
                 mov     NoiseWhite,al
@@ -418,11 +445,10 @@ ENDIF
                 xor     al,0Fh
                 inc     al
                 mov     Volume4,al
-@@Exit:
-IFDEF FMOUT
-                call    FMUpdate        ; push the new state to the OPL3
-ENDIF
-                pop     cx
+@@Exit:         cmp     UseOPL,0        ; OPL or hybrid selected?
+                je      @@NoFM
+                call    FMUpdate        ; push the new state to the OPL
+@@NoFM:         pop     cx
                 ret
 
 ; Volume and noise data bytes reuse the latch handlers unchanged: for those
@@ -515,7 +541,8 @@ JumpTable:      dw      offset Register0,offset Register1
 NoiseFreq       dw      0008h,000Ch,0010h,0018h
 NoisePerTab     dw      32,64,128               ; the three fixed noise periods
 NoiseIncTab     dw      3 dup(0)                ; their increments, built at init
-NoiseLFSR       dw      08000h
+NoiseLFSR       dd      08000h
+NoiseResetVal   dd      08000h
 NoiseAcc        dw      0
 NoiseWhite      db      0
 NoiseReg        db      0
@@ -611,6 +638,21 @@ ROMtable        dw      8
 FlipFlop        db      0
 Speaker         db      0
 SBmode          db      0
+
+;  One binary, one engine chosen at run time. OUT_OPL and above use the FM chip,
+;  which is what UseOPL gates - the trap handler must not push register writes at
+;  an OPL that is not in use.
+OUT_SPKR        equ     0
+OUT_SB          equ     1
+OUT_COVOX       equ     2
+OUT_OPL         equ     3
+OUT_HYBRID      equ     4
+OutMode         db      OUT_SB                  ; /S /B /L# /O /Y
+UseOPL          db      0                       ; set at install for OPL, hybrid
+NoiseImpl       db      0                       ; 0 = LFSR, 1 = canned table (/W)
+ChipIsSN        db      0                       ; 0 = NCR8496, 1 = SN76496 (/C)
+Reconfig        db      0                       ; /Z - retune a resident copy
+SBBase          dw      0220h                   ; /B, /Bxxx, or the BLASTER var
 Counter         dw      0
 DSSfreqbuff     dw      0
 IRQ0freq        dw      0FFFFh
@@ -670,9 +712,9 @@ SBcmdPort       equ     word ptr $-2            ; SB base + 0Ch
                 ret
                 endp
 
-IFDEF FMOUT
+
 ;=============================================================================
-;  OPL3 output   (TEMUFM build - assemble with TASM /dFMOUT)
+;  OPL output   (TEMUFM build - assemble with TASM /dFMOUT)
 ;=============================================================================
 ;  Instead of synthesising samples, translate the SN76496's state into OPL3
 ;  register writes. The FM chip then produces the tone itself, so this build
@@ -1076,11 +1118,8 @@ FMUpdate        proc    near
                 call    FMSetVol
                 jmp     @@NoNoiseCh
 
-@@Noise:
-
-IFDEF HYBRID
-                jmp     short @@NoNoiseCh       ; noise comes from the DAC here
-ENDIF
+@@Noise:        cmp     OutMode,OUT_HYBRID      ; in the hybrid the DAC has it
+                je      @@NoNoiseCh
                 ; the noise channel, only if /N was given
                 cmp     NoiseOn,0
                 je      @@NoNoiseCh
@@ -1099,7 +1138,6 @@ ENDIF
                 pop     ax
                 ret
                 endp
-ENDIF
 
 ;=============================================================================
 ;  Instrumentation. Read out with "TEMUSB /I" while the resident copy is still
@@ -1139,8 +1177,7 @@ DACport         equ     word ptr $-2
 ; call's displacement is relative to its OWN address, so an assembled
 ; "call SBOut" sitting here would point somewhere else entirely once copied to
 ; PatchHere. This computes the displacement for where it will actually run.
-IFDEF FMOUT
-; In the FM build the ISR produces no samples at all - its output becomes NOPs.
+; With OPL output the ISR produces no samples at all - its output becomes NOPs.
 ; (The ISR still runs and still advances its phase counters; silencing it
 ; entirely is the obvious next optimisation, but this is the safe wiring-up.)
 FMPatch:        db      090h,090h,090h,090h
@@ -1280,7 +1317,16 @@ FMInit          proc    near
                 call    FMSetBD                 ; triggered yet
                 ret
                 endp
-ENDIF
+
+;  The two hybrid slots. Hand-encoded for the same reason SBPatch is: a short
+;  jump's displacement is relative to its own address, so it has to be computed
+;  for where the bytes will actually run, not where they are assembled.
+HybNoise:       db      0EBh                            ; jmp short MixDone
+                db      offset MixDone - (offset NoisePatch + 2)
+                db      090h,090h
+HybTone:        db      030h,0C0h                       ; xor al,al
+                db      0EBh                            ; jmp short MixDone
+                db      offset MixDone - (offset TonePatch + 4)
 
 SBPatch:        db      0E8h                    ; call near
                 dw      offset SBOut - (offset PatchHere + 3)
@@ -1289,8 +1335,257 @@ SBPatch:        db      0E8h                    ; call near
 ; Reset the DSP and enable its output. A16INIT deliberately leaves the SB
 ; speaker OFF (right when nothing is playing digital audio), and direct DAC
 ; output stays inaudible until D1h turns it back on.
+;  The DSP lives at three offsets from the base, so one variable drives all of
+;  them. 220h unless /B gave a base or BLASTER named one.
+;  Everything that differs between the NCR8496 in a Tandy and the TI SN76496 in
+;  a PCjr, from MAME's device tables:
+;
+;                feedback   tap1  tap2  feedback fn   data bytes   LFSR reset
+;    NCR8496      8000h      02h   20h    XNOR         ignored      on bit 2 change
+;    SN76496     10000h      04h   08h    XOR          applied      every reg 6 write
+;
+;  The reset value is the feedback mask on both, so one variable serves for both.
+;  Bring the hardware up for the selected engine and patch the ISR's output to
+;  match. Shared by the install path and by /Z, which reconfigures a resident
+;  copy - so this must leave everything the resident image needs in OUR image,
+;  ready to be copied across.
+ApplyOutput     proc    near
+                push    cs
+                pop     es
+                call    SetChipType             ; NCR8496 unless /C
+                call    SetSBPorts              ; SBBase -> the three port sites
+                mov     UseOPL,0
+                mov     si,offset NoPatch       ; start from "unpatched"
+                mov     di,offset NoisePatch
+                mov     cx,4
+                rep     movsb
+                mov     si,offset NoPatch
+                mov     di,offset TonePatch
+                mov     cx,4
+                rep     movsb
+                cmp     OutMode,OUT_OPL
+                jb      @@NotFM
+                call    FMInit
+                mov     UseOPL,1
+                cmp     OutMode,OUT_HYBRID
+                je      @@Hyb
+                mov     si,offset FMPatch       ; pure OPL: the ISR emits nothing
+                jmp     short @@Patch
+@@Hyb:          call    SBInit                  ; both chips: OPL for the tones,
+                mov     si,offset HybNoise      ; the DAC for the noise alone
+                mov     di,offset NoisePatch
+                mov     cx,4
+                rep     movsb
+                mov     si,offset HybTone
+                mov     di,offset TonePatch
+                mov     cx,4
+                rep     movsb
+                mov     si,offset SBPatch
+                jmp     short @@Patch
+@@NotFM:        cmp     OutMode,OUT_SB
+                jne     @@NotSB
+                call    SBInit
+                mov     si,offset SBPatch
+                jmp     short @@Patch
+@@NotSB:        cmp     Speaker,0
+                je      @@Covox
+                ret                             ; speaker: leave the ISR alone
+@@Covox:        mov     si,offset CovoxPatch
+@@Patch:        mov     di,offset PatchHere
+                mov     cx,4
+                rep     movsb
+                ret
+                endp
+
+NoPatch         db      090h,090h,090h,090h
+
+;  /Z hands a resident copy a new configuration rather than loading a second
+;  one. Unloading still hangs the machine, so this is the way to change engines
+;  without a reboot: configure OUR image, bring the hardware up, then copy the
+;  bytes that differ into the resident one.
+;
+;  Only what ApplyOutput and SetChipType touch is copied. The sample rate, the
+;  SB base and OPL2 mode are fixed when the supervisor installs and are NOT
+;  reconfigurable - changing those still needs a reload.
+ReconfList      dw      offset PatchHere,4
+                dw      offset NoisePatch,4
+                dw      offset TonePatch,4
+                dw      offset OutMode,1
+                dw      offset UseOPL,1
+                dw      offset NoiseImpl,1
+                dw      offset ChipIsSN,1
+                dw      offset NoiseOn,1
+                dw      offset TrackNoise,1
+                dw      offset FreezeNoise,1
+                dw      offset NoiseLFSR,4
+                dw      offset NoiseResetVal,4
+                dw      0,0
+
+DoReconfig      proc    near
+                mov     ax,HyperQueryAX
+                mov     bx,HyperMagicBX
+                int     2Fh
+                cmp     ax,HyperHereAX
+                jne     @@NotRes
+                push    bx                      ; resident segment
+                call    ApplyOutput             ; hardware + our own image
+                pop     es
+                mov     si,offset ReconfList
+                cld
+@@Item:         lodsw
+                or      ax,ax
+                jz      @@Done
+                mov     di,ax
+                mov     bx,ax
+                lodsw
+                mov     cx,ax
+                push    si
+                mov     si,bx
+                rep     movsb
+                pop     si
+                jmp     @@Item
+@@Done:         mov     dx,offset ReconfOK
+                jmp     PrintAndExit
+@@NotRes:       mov     dx,offset NoResident
+                jmp     PrintAndExit
+                endp
+
+SetChipType     proc    near
+                cmp     ChipIsSN,0
+                jne     @@SN
+                mov     NoiseTap1,002h
+                mov     NoiseTap2,020h
+                mov     NoiseInvert,1
+                mov     dword ptr NoiseFbMask,000008000h
+                mov     dword ptr NoiseResetVal,000008000h
+                jmp     short @@Done
+@@SN:           mov     NoiseTap1,004h
+                mov     NoiseTap2,008h
+                mov     NoiseInvert,0
+                mov     dword ptr NoiseFbMask,000010000h
+                mov     dword ptr NoiseResetVal,000010000h
+@@Done:         mov     eax,NoiseResetVal
+                mov     NoiseLFSR,eax
+                ret
+                endp
+
+SetSBPorts      proc    near
+                mov     ax,SBBase
+                add     ax,6
+                mov     SBResetPort,ax
+                mov     ax,SBBase
+                add     ax,0Ah
+                mov     SBDataPort,ax
+                mov     ax,SBBase
+                add     ax,0Ch
+                mov     SBcmdPort,ax
+                ret
+                endp
+
+;  al -> its hex value, carry set if it is not a hex digit. Digits are tested
+;  before the case fold, because 0DFh maps '0' to 10h rather than to itself.
+HexDigit        proc    near
+                cmp     al,'0'
+                jb      @@Bad
+                cmp     al,'9'
+                ja      @@Alpha
+                sub     al,'0'
+                clc
+                ret
+@@Alpha:        and     al,0DFh
+                cmp     al,'A'
+                jb      @@Bad
+                cmp     al,'F'
+                ja      @@Bad
+                sub     al,'A'-10
+                clc
+                ret
+@@Bad:          stc
+                ret
+                endp
+
+;  ds:si -> up to four hex digits in ax. Carry set when there were none, which
+;  is how "/B" alone is told apart from "/B240".
+ParseHexSI      proc    near
+                push    bx
+                push    cx
+                xor     bx,bx
+                xor     cx,cx
+@@L:            mov     al,[si]
+                call    HexDigit
+                jc      @@Done
+                inc     si
+                shl     bx,4
+                or      bl,al
+                inc     cx
+                cmp     cx,4
+                jb      @@L
+@@Done:         mov     ax,bx
+                or      cx,cx                   ; also clears carry
+                jnz     @@Ok
+                stc
+@@Ok:           pop     cx
+                pop     bx
+                ret
+                endp
+
+;  Look for BLASTER in the environment and take its A parameter as the base.
+;  The PSP holds the environment segment at 2Ch. An explicit /Bxxx wins, so this
+;  runs BEFORE the command line is parsed.
+BlastName       db      'BLASTER='
+ReadBlaster     proc    near
+                push    ds
+                push    es
+                mov     ax,ds:[2Ch]
+                or      ax,ax
+                jz      @@Out
+                mov     es,ax
+                xor     di,di
+@@NextVar:      cmp     byte ptr es:[di],0      ; a bare NUL ends the block
+                je      @@Out
+                push    di
+                mov     si,offset BlastName
+                mov     cx,8
+                cld
+                repe    cmpsb
+                pop     di
+                je      @@Found
+@@ToEnd:        cmp     byte ptr es:[di],0
+                je      @@Next
+                inc     di
+                jmp     @@ToEnd
+@@Next:         inc     di
+                jmp     @@NextVar
+@@Found:        add     di,8
+@@ScanA:        mov     al,es:[di]
+                or      al,al
+                jz      @@Out
+                inc     di
+                and     al,0DFh
+                cmp     al,'A'
+                jne     @@ScanA
+                xor     bx,bx
+                xor     cx,cx
+@@Hex:          mov     al,es:[di]
+                call    HexDigit
+                jc      @@Store
+                inc     di
+                shl     bx,4
+                or      bl,al
+                inc     cx
+                cmp     cx,4
+                jb      @@Hex
+@@Store:        or      cx,cx
+                jz      @@Out
+                mov     SBBase,bx
+@@Out:          pop     es
+                pop     ds
+                ret
+                endp
+
 SBInit          proc    near
                 mov     dx,0226h                ; base + 6 = reset
+SBResetPort     equ     word ptr $-2
                 mov     al,1
                 out     dx,al
                 mov     cx,400
@@ -1300,6 +1595,7 @@ SBInit          proc    near
                 out     dx,al
 
                 mov     dx,022Ah                ; base + Ah = read data
+SBDataPort      equ     word ptr $-2
                 mov     cx,0FFFFh
 @@AwaitAA:      in      al,dx
                 cmp     al,0AAh
@@ -1344,8 +1640,15 @@ CheckUnload     proc    near
                 je      DoUnloadRequest         ; never returns
                 cmp     al,'I'
                 je      DoStatsRequest          ; never returns
+                cmp     al,'Z'
+                je      @@GoReconf              ; never returns
                 jmp     @@Next
 @@None:         ret
+;  /Z has to read the REST of the command line before it can act, but it must
+;  still happen out here, ahead of CheckCPU - a resident TEMU has the CPU in V86
+;  mode and CheckCPU refuses to run in it, the same reason /U and /I sit here.
+@@GoReconf:     call    CheckCmdLine
+                jmp     DoReconfig              ; never returns
                 endp
 
 ; Print the resident copy's counters. Like /U this must run before CheckCPU,
@@ -1492,7 +1795,6 @@ CheckCmdLine    proc    near
                 je      @@Blaster
                 cmp     al,'U'
                 je      @@Unload
-IFDEF FMOUT
                 cmp     al,'N'
                 je      @@Noise
                 cmp     al,'A'
@@ -1501,7 +1803,18 @@ IFDEF FMOUT
                 je      @@RateTrack
                 cmp     al,'F'
                 je      @@FreezeN
-ENDIF
+                cmp     al,'P'
+                je      @@ParkN
+                cmp     al,'O'
+                je      @@OPLout
+                cmp     al,'Y'
+                je      @@Hybrid
+                cmp     al,'W'
+                je      @@WaveTab
+                cmp     al,'C'
+                je      @@ChipSN
+                cmp     al,'Z'
+                je      @@Reconf
 @@BadOption:    mov     dx,offset BadOption
                 jmp     PrintAndExit
 
@@ -1509,10 +1822,15 @@ ENDIF
                 jmp     PrintAndExit
 
 @@Speaker:      inc     Speaker
+                mov     OutMode,OUT_SPKR
                 jmp     @@NextChar
 
 @@Blaster:      mov     SBmode,1
+                mov     OutMode,OUT_SB
                 mov     Speaker,0               ; no speaker gating in SB mode
+                call    ParseHexSI              ; /B240 overrides the default
+                jc      @@NextChar
+                mov     SBBase,ax
                 jmp     @@NextChar
 
 ;  /U asks the ALREADY RESIDENT copy to unload. This instance is an ordinary
@@ -1523,16 +1841,30 @@ ENDIF
 ;  unchanged, which is the "not loaded" case.
 @@Unload:       jmp     DoUnloadRequest
 
-IFDEF FMOUT
 @@Noise:        mov     NoiseOn,1
                 jmp     @@NextChar
 @@AdLib:        mov     OPL2Mode,1
                 jmp     @@NextChar
 @@RateTrack:    mov     TrackNoise,1
+                mov     FreezeNoise,0
                 jmp     @@NextChar
 @@FreezeN:      mov     FreezeNoise,1
+                mov     TrackNoise,0
                 jmp     @@NextChar
-ENDIF
+@@ParkN:        mov     FreezeNoise,0           ; parked: neither of the above
+                mov     TrackNoise,0
+                jmp     @@NextChar
+@@OPLout:       mov     OutMode,OUT_OPL
+                mov     NoiseOn,1
+                jmp     @@NextChar
+@@Hybrid:       mov     OutMode,OUT_HYBRID
+                jmp     @@NextChar
+@@WaveTab:      mov     NoiseImpl,1
+                jmp     @@NextChar
+@@ChipSN:       mov     ChipIsSN,1
+                jmp     @@NextChar
+@@Reconf:       mov     Reconfig,1
+                jmp     @@NextChar
 
 @@Covox:        lodsb
                 sub     al,'1'
@@ -1547,6 +1879,7 @@ ENDIF
                 mov     ax,es:[bx+408h]
                 mov     DACport,ax
                 mov     Speaker,0
+                mov     OutMode,OUT_COVOX
                 pop     es
                 jmp     @@NextChar
 
@@ -1594,37 +1927,8 @@ SetupRoutines   proc    near
                 pop     es
                 mov     al,48h
                 out     61h,al
-IFDEF FMOUT
-                call    FMInit
-IFDEF HYBRID
-                call    SBInit                  ; both chips: OPL for the tones,
-                mov     si,offset SBPatch       ; the DAC for the noise, so the
-                mov     di,offset PatchHere     ; ISR keeps running and keeps
-                mov     cx,4                    ; feeding samples
-                rep     movsb
-                jmp     @@NoChange
-ENDIF
-                mov     si,offset FMPatch
-                mov     di,offset PatchHere
-                mov     cx,4
-                rep     movsb
-                jmp     @@NoChange
-ENDIF
-                cmp     SBmode,0
-                je      @@NotSB
-                call    SBInit
-                mov     si,offset SBPatch
-                mov     di,offset PatchHere
-                mov     cx,4
-                rep     movsb
-                jmp     @@NoChange
-@@NotSB:        cmp     Speaker,0
-                jne     @@NoChange
-                mov     si,offset CovoxPatch
-                mov     di,offset PatchHere
-                mov     cx,4
-                rep     movsb
-@@NoChange:     mov     idInt32.SegLimit,offset IRQ0handler
+                call    ApplyOutput
+                mov     idInt32.SegLimit,offset IRQ0handler
                 mov     ax,IRQ0freq
                 call    SetVirtualIRQ
                 mov     ax,TimerFreq
@@ -1689,6 +1993,7 @@ ENDIF
 
 Init:           call    CheckUnload             ; before CheckCPU: see below
                 call    CheckCPU
+                call    ReadBlaster
                 call    CheckCmdLine
                 call    SetupRoutines
                 call    SwitchToPM

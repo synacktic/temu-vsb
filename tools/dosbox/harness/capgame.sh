@@ -7,6 +7,7 @@
 # Pass "-" as the command for a no-TSR reference run.
 SECS=$1; shift
 GAME=${GAME:-MDT.EXE}
+# PRE runs before the game - e.g. PRE='autotype -w 6 -p 1 esc' to skip an intro
 DIR=${DIR:-$HOME/Games/md}
 WORK=${WORK:-/tmp/dbx}
 pids=()
@@ -34,6 +35,7 @@ tandy=$tand
 [autoexec]
 mount c $DIR
 c:
+${PRE:-rem no pre-command}
 $line
 $GAME
 CONF

@@ -622,6 +622,7 @@ NoiseOn         db      0
 ; OPL2 those bits are feedback, so writing 30h there would misconfigure the
 ; channel rather than being ignored.
 OPL2Mode        db      0
+TrackNoise      db      0                       ; /R - see FMNoiseWhite
 WaveNum         db      6                       ; 6 = square (OPL3), 3 on OPL2
 CxVal           db      030h                    ; feedback 0, FM, both speakers
 RhythmState     db      0FFh                    ; last value written to BDh
@@ -781,31 +782,56 @@ FMSetBD         proc    near
 ;    So: snare drum, with channel 7 pitched at 25 times the SN76496's noise
 ;    period. That factor puts period 32 on 137 Hz, which measures 1780.
 ;
-;    LIMIT: the snare's centroid bottoms out near 1550 however low channel 7 is
-;    taken, because that is the noise component on its own. Period 128 wants
-;    755 and cannot get there. The OPL has no filter, so the darkest noise modes
-;    stay too bright. Nothing in the chip fixes that.
+;    CHANNEL 7 IS PARKED LOW AND DOES NOT TRACK THE NOISE RATE. It used to, at
+;    25 times the period, chosen to make the spectral CENTROID match. That was
+;    the wrong target. Comparing the whole spectrum against the reference rather
+;    than one summary number shows the snare has two separate faults:
+;
+;      - a tonal spike at twice channel 7's frequency, +19.8 dB at 277 Hz for
+;        period 32 and +18.4 dB at 135 Hz for period 128. Real noise has no
+;        such peak. This is the snare's square half, and tracking the rate is
+;        what puts the spike somewhere audible.
+;      - no rolloff. Above 4 kHz the OPL sits flat where the reference has
+;        fallen 12 to 19 dB, because its noise generator runs at a FIXED clock.
+;
+;    Taking channel 7 low enough drops the square component below hearing and
+;    the spike goes with it. Scored as RMS error across the whole spectrum, in
+;    dB, against each reference mode:
+;
+;                        period 32   period 64   period 128
+;      tracking, as was     9.86        11.70       12.51
+;      parked at 35 Hz      9.12        10.93       11.91
+;
+;    Better on every mode, even though parking it means all three now sound
+;    alike - the spike cost more than the tracking ever bought.
+;
+;    LIMIT, and it is a hard one: the LFSR in the sample-based build scores 3.77,
+;    3.21 and 2.29 on that same measure. The OPL is further from real SN76496
+;    noise than the reference's own period 32 and period 128 are from EACH OTHER
+;    (7.07). The rolloff is why, and the OPL has no filter to fix it. Everything
+;    else was tried and measured: operator multipliers, the hi-hat, the top
+;    cymbal, tom and bass drum blended underneath, and high-feedback FM on a
+;    melodic channel. The best of those beat this by about 1 dB while costing
+;    7 dB of level it had no headroom to give back. If you want noise that is
+;    actually right, that is what the hybrid build is for.
 FMNoiseWhite    proc    near
                 push    ax
                 push    bx
                 push    cx
-                mov     ax,NoisePeriod          ; ch7 pitch = period * 25
+                mov     cx,3200                 ; ~35 Hz, deliberately. See above
+                cmp     TrackNoise,0            ; /R puts the old rate-tracking
+                je      @@PitchSet              ; behaviour back, for comparison
+                mov     ax,NoisePeriod
                 mov     cx,ax
                 shl     ax,1
                 add     ax,cx                   ; 3P
                 shl     ax,3                    ; 24P
-                add     ax,cx                   ; 25P - fits: P maxes at 2046
-                cmp     ax,1700                 ; Do not take channel 7 below
-                jbe     @@PitchOK               ; about 65 Hz. The snare stops
-                mov     ax,1700                 ; behaving down there - measured
-@@PitchOK:      mov     cx,ax                   ; 3680 at 35 Hz against 1572 at
-                                                ; 57 Hz and 1610 at 70 Hz, so it
-                                                ; jumps rather than sliding. The
-                                                ; same frequency reached through
-                                                ; a different block agrees to 3%,
-                                                ; so it is the frequency floor
-                                                ; that matters, not the block.
-                                                ; Period 128 clamps here.
+                add     ax,cx                   ; 25P
+                cmp     ax,1700
+                jbe     @@PitchOK
+                mov     ax,1700
+@@PitchOK:      mov     cx,ax
+@@PitchSet:
                 mov     KeyOnBit,0              ; BDh does the keying here; a
                 mov     bl,7                    ; stray Bx key-on would fight it
                 call    FMSetPitch
@@ -1328,6 +1354,8 @@ IFDEF FMOUT
                 je      @@Noise
                 cmp     al,'A'
                 je      @@AdLib
+                cmp     al,'R'
+                je      @@RateTrack
 ENDIF
 @@BadOption:    mov     dx,offset BadOption
                 jmp     PrintAndExit
@@ -1354,6 +1382,8 @@ IFDEF FMOUT
 @@Noise:        mov     NoiseOn,1
                 jmp     @@NextChar
 @@AdLib:        mov     OPL2Mode,1
+                jmp     @@NextChar
+@@RateTrack:    mov     TrackNoise,1
                 jmp     @@NextChar
 ENDIF
 

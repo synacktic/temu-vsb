@@ -26,6 +26,7 @@ ELSE
                 db      '│ the snare from OPL rhythm mode.            │',0Dh,0Ah
                 db      '│ /N   - Enable the noise channel            │',0Dh,0Ah
                 db      '│ /A   - OPL2 (AdLib) output, no OPL3        │',0Dh,0Ah
+                db      '│ /R   - noise follows the rate (A/B)        │',0Dh,0Ah
 ENDIF
 ELSE
                 db      '│ /S   - Use PC speaker for output           │',0Dh,0Ah

@@ -82,9 +82,20 @@ Volume4         equ     byte ptr $-1
                 mov     al,0A8h
 @@NHigh:        xlat
                 mov     ah,al
+IFDEF HYBRID
+                jmp     short MixDone           ; al already holds the noise
+ENDIF
 
-
-@@NoNoise:      mov     si,0
+@@NoNoise:
+IFDEF HYBRID
+                xor     al,al                   ; the tone channels are on the
+                jmp     short MixDone           ; OPL in this build; silence is
+ENDIF                                           ; 0 here, 80h after the flip.
+;  The tone code below is still ASSEMBLED in the hybrid, and deliberately so:
+;  Position1..3, Freq1..3 and Volume1..3 are all declared by it, with "equ ...
+;  $-1" pointing INTO these instructions, and both the phase advance further
+;  down and FMUpdate read them. It is jumped over, not removed.
+                mov     si,0
 Position1       equ     word ptr $-2
                 shr     si,8
                 mov     al,MelodicSample[si]
@@ -111,7 +122,7 @@ Volume3         equ     byte ptr $-1
                 xlat
                 add     al,ah
 
-                xor     al,80h
+MixDone:        xor     al,80h
 PatchHere:      shr     al,1
                 out     42h,al
 
@@ -834,6 +845,9 @@ FMUpdate        proc    near
                 mov     bl,2
                 call    FMSetVol
 
+IFDEF HYBRID
+                jmp     short @@NoNoiseCh       ; noise comes from the DAC here
+ENDIF
                 ; the noise channel, only if /N was given
                 cmp     NoiseOn,0
                 je      @@NoNoiseCh
@@ -1325,6 +1339,14 @@ SetupRoutines   proc    near
                 out     61h,al
 IFDEF FMOUT
                 call    FMInit
+IFDEF HYBRID
+                call    SBInit                  ; both chips: OPL for the tones,
+                mov     si,offset SBPatch       ; the DAC for the noise, so the
+                mov     di,offset PatchHere     ; ISR keeps running and keeps
+                mov     cx,4                    ; feeding samples
+                rep     movsb
+                jmp     @@NoChange
+ENDIF
                 mov     si,offset FMPatch
                 mov     di,offset PatchHere
                 mov     cx,4

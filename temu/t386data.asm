@@ -16,10 +16,11 @@ HelpText        db      '■─[ TEMU ]─────────────�
                 db      '│ Tandy 3-voice & DSS emulator for Covox&386 │',0Dh,0Ah
                 db      '│ Syntax : TEMU {/SLT};   Available options: │',0Dh,0Ah
 IFDEF FMOUT
-                db      '│ Output is the OPL3 FM chip at 388h.        │',0Dh,0Ah
-                db      '│ Tones are exact; NOISE IS APPROXIMATE.     │',0Dh,0Ah
-                db      '│ /N   - Enable the noise approximation      │',0Dh,0Ah
-                db      '│        (off by default: it is rough)       │',0Dh,0Ah
+                db      '│ Output is the OPL FM chip at 388h.         │',0Dh,0Ah
+                db      '│ Tones exact. Noise is a SIMULATION:        │',0Dh,0Ah
+                db      '│ the snare from OPL rhythm mode.            │',0Dh,0Ah
+                db      '│ /N   - Enable the noise channel            │',0Dh,0Ah
+                db      '│ /A   - OPL2 (AdLib) output, no OPL3        │',0Dh,0Ah
 ELSE
                 db      '│ /S   - Use PC speaker for output           │',0Dh,0Ah
                 db      '│ /B   - Use Sound Blaster DAC at 220h       │',0Dh,0Ah

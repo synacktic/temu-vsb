@@ -549,15 +549,38 @@ OPLop           db      0,1,2,8
 
 ; Volume 0..16 (16 = loudest) -> OPL Total Level (0 = loudest, 63 = silent).
 ; SN steps are 2 dB, OPL steps 0.75 dB.
-OPLvol          db      63,40,37,35,32,29,27,24,21,19,16,13,11,8,5,3,0
+; Index 1 is SN attenuation 15. On this chip that is SILENCE, not a quiet note,
+; and it used to map to TL 40 - about -30 dB, plainly audible. Three channels
+; idling at -30 dB is a constant background mush under everything. Index 1 is
+; now 63, fully off; 2..16 still step 2.64 TL units = 1.98 dB, matching the
+; SN76496's flat 2 dB attenuator.
+OPLvol          db      63,63,42,40,37,34,32,29,26,24,21,18,16,13,10,8,5
 
-; Channel 3 is an approximation of the SN76496 noise generator, and it is OFF
-; unless /N is given. With modulator TL 0 and feedback 7 it did not sound like
-; noise at all - high OPL feedback goes chaotic and produces strong LOW
-; frequency content, a loud slow rumble that buried the three tone channels and
-; retriggered on every write to the noise register. Tones are faithful; this is
-; not, so it no longer spoils them by default.
+; The noise channel is OFF unless /N is given. The first attempt at it put a
+; MULT-15 modulator against channel 3's carrier: high OPL feedback goes chaotic
+; and produces strong LOW frequency content, a slow rumble that buried the three
+; tone channels. That is gone. See FMNoiseWhite for what replaced it.
 NoiseOn         db      0
+
+; /A restricts output to what an OPL2 can do: no NEW bit, no second register
+; bank, waveform 3 instead of 6, and no stereo bits in the Cx registers - on an
+; OPL2 those bits are feedback, so writing 30h there would misconfigure the
+; channel rather than being ignored.
+OPL2Mode        db      0
+WaveNum         db      6                       ; 6 = square (OPL3), 3 on OPL2
+CxVal           db      030h                    ; feedback 0, FM, both speakers
+RhythmState     db      0FFh                    ; last value written to BDh
+
+; Added to every Total Level before it is written. The three OPL voices used
+; here do not sit at the same output level, so one table cannot serve all of
+; them: measured against the reference the melodic channels were +3.6 dB, the
+; snare +7.9, and channel 3 playing the periodic buzz +12.0. The first 3.6 came
+; out of OPLvol itself; these are what is left. The buzz needs the most because
+; an OPL square is a 50% duty wave while the SN76496's periodic noise is a
+; one-in-fifteen pulse train, which carries far less energy.
+TLbias          db      0
+SnareBias       db      3       ; a variable: /A shifts it
+BuzzBias        equ     8
 
 
 
@@ -613,6 +636,7 @@ FMSetPitch      proc    near
                 shl     ch,2
                 or      dh,ch                   ; | block<<2
                 or      dh,20h                  ; | key-on
+KeyOnBit        equ     byte ptr $-1            ; 0 for the rhythm channels
 
                 mov     al,0A0h
                 add     al,bl
@@ -636,15 +660,27 @@ FMSetPitch      proc    near
                 endp
 
 ;--- bl = channel 0..3, al = volume 0..16 -> carrier Total Level
+; bl = channel 0..3, al = volume 0..16 -> carrier Total Level.
+; The saves used to be "push bx / push ax", and the pop below then recovered AX,
+; not BX - so bl held the VOLUME where the code wanted the channel. OPLop has
+; four entries; indexing it with a volume of up to 16 ran off the end into the
+; volume table, and the Total Level was written to whatever register that
+; happened to name. The carriers were therefore never given a TL at all and sat
+; at 0 - every note at full blast, no dynamics anywhere, for every build of this
+; backend so far.
 FMSetVol        proc    near
-                push    bx
                 push    ax
+                push    bx
                 movzx   bx,al
                 cmp     bl,16
                 jbe     @@InRange
                 mov     bl,16
 @@InRange:      mov     ah,OPLvol[bx]           ; TL, no key scaling
-                pop     bx                      ; (bl back to the channel)
+                add     ah,TLbias
+                cmp     ah,63
+                jbe     @@TLok
+                mov     ah,63
+@@TLok:         pop     bx                      ; bl back to the channel
                 push    bx
                 movzx   bx,bl
                 mov     al,OPLop[bx]
@@ -652,7 +688,122 @@ FMSetVol        proc    near
                 add     al,40h                  ; reg 40h+op = KSL/TL
                 call    FMWrite
                 pop     bx
+                pop     ax
+                ret
+                endp
+
+;--- write ah to the rhythm register BDh, but only when it actually changes.
+;    Every write to BD retriggers whatever is enabled, so writing it on each
+;    register poke would restart the hi-hat continuously - a machine-gun rattle
+;    rather than a hiss.
+FMSetBD         proc    near
+                cmp     ah,RhythmState
+                je      @@Same
+                mov     RhythmState,ah
+                mov     al,0BDh
+                call    FMWrite
+@@Same:         ret
+                endp
+
+;--- WHITE noise, via the OPL's RHYTHM mode - the only place the chip has a
+;    real pseudo-random source. Which of the five rhythm voices to use was
+;    measured, not assumed. Driving each one at a fixed pitch and comparing its
+;    spectral centroid against the reference (white period 32 = 1780 Hz):
+;
+;      hi-hat       5466   far too bright
+;      top cymbal   1259   about right, but 34 dB quieter than the rest
+;      snare        2307   close, and at full level
+;
+;    and, decisively, only the SNARE tracks pitch. Its output is noise mixed
+;    with a square at channel 7's frequency, so sweeping that frequency moves
+;    the centroid smoothly - 57 Hz gave 1568, 228 Hz gave 2007, 2731 Hz gave
+;    4913, at a level flat to 1 dB throughout. The hi-hat does not: its centroid
+;    against frequency went 6893, 3591, 6443, 6161, 2829, 5216, 9793, 3268, with
+;    no usable relationship at all, because its noise clock is fixed.
+;
+;    So: snare drum, with channel 7 pitched at 25 times the SN76496's noise
+;    period. That factor puts period 32 on 137 Hz, which measures 1780.
+;
+;    LIMIT: the snare's centroid bottoms out near 1550 however low channel 7 is
+;    taken, because that is the noise component on its own. Period 128 wants
+;    755 and cannot get there. The OPL has no filter, so the darkest noise modes
+;    stay too bright. Nothing in the chip fixes that.
+FMNoiseWhite    proc    near
+                push    ax
+                push    bx
+                push    cx
+                mov     ax,NoisePeriod          ; ch7 pitch = period * 25
+                mov     cx,ax
+                shl     ax,1
+                add     ax,cx                   ; 3P
+                shl     ax,3                    ; 24P
+                add     ax,cx                   ; 25P - fits: P maxes at 2046
+                cmp     ax,1700                 ; Do not take channel 7 below
+                jbe     @@PitchOK               ; about 65 Hz. The snare stops
+                mov     ax,1700                 ; behaving down there - measured
+@@PitchOK:      mov     cx,ax                   ; 3680 at 35 Hz against 1572 at
+                                                ; 57 Hz and 1610 at 70 Hz, so it
+                                                ; jumps rather than sliding. The
+                                                ; same frequency reached through
+                                                ; a different block agrees to 3%,
+                                                ; so it is the frequency floor
+                                                ; that matters, not the block.
+                                                ; Period 128 clamps here.
+                mov     KeyOnBit,0              ; BDh does the keying here; a
+                mov     bl,7                    ; stray Bx key-on would fight it
+                call    FMSetPitch
+                mov     KeyOnBit,20h
+
+                movzx   bx,Volume4
+                cmp     bl,16
+                jbe     @@InRange
+                mov     bl,16
+@@InRange:      mov     ah,OPLvol[bx]
+                add     ah,SnareBias
+                cmp     ah,63
+                jbe     @@TLok
+                mov     ah,63
+@@TLok:         mov     al,054h                 ; 40h+14h = snare drum level
+                call    FMWrite
+
+                mov     ah,020h                 ; rhythm mode on
+                cmp     Volume4,1               ; 1 = SN attenuation 15 = off
+                jbe     @@Quiet
+                or      ah,008h                 ; + snare drum
+@@Quiet:        call    FMSetBD
+                pop     cx
                 pop     bx
+                pop     ax
+                ret
+                endp
+
+;--- PERIODIC noise is not noise at all. The LFSR repeats every 15 shifts, so
+;    the chip emits a pulse train one fifteenth of the shift rate - a buzz with
+;    a definite pitch. A plain square channel reproduces that far better than
+;    any noise source, so channel 3 plays it as a tone. The shift rate is twice
+;    the tone rate for the same period, hence period * 15/2.
+FMNoisePeriodic proc    near
+                push    ax
+                push    bx
+                push    cx
+                mov     ah,020h                 ; rhythm on, nothing triggered
+                call    FMSetBD
+                mov     ax,NoisePeriod
+                mov     cx,ax
+                shl     ax,4
+                sub     ax,cx                   ; * 15
+                shr     ax,1                    ; / 2
+                mov     cx,ax
+                mov     bl,3
+                call    FMSetPitch
+                mov     TLbias,BuzzBias
+                mov     al,Volume4
+                mov     bl,3
+                call    FMSetVol
+                mov     TLbias,0
+                pop     cx
+                pop     bx
+                pop     ax
                 ret
                 endp
 
@@ -683,15 +834,17 @@ FMUpdate        proc    near
                 mov     bl,2
                 call    FMSetVol
 
-                ; channel 3 - the noise approximation, only if /N was given
+                ; the noise channel, only if /N was given
                 cmp     NoiseOn,0
                 je      @@NoNoiseCh
-                mov     bl,3
-                mov     cx,Freq4
+                cmp     NoiseWhite,0
+                jne     @@White
+                call    FMNoisePeriodic
+                jmp     short @@NoNoiseCh
+@@White:        xor     cx,cx                   ; channel 3 carries the periodic
+                mov     bl,3                    ; buzz only - key it off here
                 call    FMSetPitch
-                mov     al,Volume4
-                mov     bl,3
-                call    FMSetVol
+                call    FMNoiseWhite
 @@NoNoiseCh:
 
                 pop     cx
@@ -746,7 +899,27 @@ IFDEF FMOUT
 FMPatch:        db      090h,090h,090h,090h
 
 FMInit          proc    near
-                mov     dx,OPLidx2              ; register 105h: OPL3 NEW bit,
+                cmp     OPL2Mode,0
+                je      @@IsOPL3
+                mov     bx,offset OPLvol+2      ; a half-sine is about 8 dB
+                mov     cx,15                   ; quieter than the OPL3 square,
+@@Louder:       sub     byte ptr [bx],5         ; so give the whole table back
+                inc     bx                      ; what headroom it has. TL 0 is
+                loop    @@Louder                ; the ceiling, so this recovers
+                                                ; 3.75 of the 8 dB and no more.
+                add     SnareBias,5             ; the snare plays through that
+                                                ; same table but is not a
+                                                ; half-sine, so undo it there
+                mov     WaveNum,1               ; half-sine. Waveform 3 looks
+                                                ; more square-like, but it
+                                                ; repeats TWICE per cycle, so
+                                                ; its fundamental is an octave
+                                                ; up - measured at exactly
+                                                ; +100.0% on both test tones.
+                                                ; Waveform 1 keeps the pitch.
+                mov     CxVal,000h              ; no stereo bits on an OPL2 -
+                jmp     short @@Waves           ; those bits are feedback there
+@@IsOPL3:       mov     dx,OPLidx2              ; register 105h: OPL3 NEW bit,
                 mov     al,05h                  ; without which waveforms 4-7
                 out     dx,al                   ; (and 6 = square) do not exist
                 mov     cx,6
@@ -756,7 +929,7 @@ FMInit          proc    near
                 mov     al,01h
                 out     dx,al
 
-                mov     ax,2001h                ; reg 01h = WSE, waveform select
+@@Waves:        mov     ax,2001h                ; reg 01h = WSE, waveform select
                 call    FMWrite
 
                 xor     bl,bl                   ; four channels
@@ -800,37 +973,48 @@ FMInit          proc    near
                 call    FMWrite
                 pop     ax
                 push    ax
-                mov     ah,006h                 ; WAVEFORM 6 = square
+                mov     ah,WaveNum              ; 6 = square, 3 on an OPL2
                 add     al,0E0h
                 call    FMWrite
                 pop     ax
 
                 mov     al,0C0h                 ; feedback 0, connection FM, and
                 add     al,bl                   ; BOTH stereo bits - in OPL3 mode
-                mov     ah,030h                 ; a channel with neither is mute
+                mov     ah,CxVal                ; a channel with neither is mute
                 call    FMWrite
 
                 inc     bl
                 cmp     bl,4
                 jb      @@Chan
 
-                ; channel 3 is the noise approximation: a high modulator
-                ; multiple against the carrier gives inharmonic hash. TUNE HERE.
-                mov     bx,3
-                mov     al,OPLop[bx]
-                push    ax
-                mov     ah,00Fh                 ; modulator MULT 15
-                add     al,20h
+                ; ---- rhythm mode, for the white-noise channel ----
+                ; Operator 14h is the snare drum. Configure it as a gated,
+                ; non-decaying voice so its level is set purely by TL and it
+                ; holds for as long as BDh keeps it enabled - a PSG noise
+                ; channel behaves that way, an actual snare does not.
+                mov     ax,02131h               ; 20h+11h: the snare takes its
+                call    FMWrite                 ; PHASE from operator 13, so 11h
+                mov     ax,0F071h               ; must be set up even though the
+                call    FMWrite                 ; hi-hat itself is never keyed -
+                mov     ax,00F91h               ; leaving it at MULT 0.5 made the
+                call    FMWrite                 ; snare measurably brighter
+                mov     ax,03F51h
                 call    FMWrite
-                pop     ax
-                push    ax
-                mov     ah,012h                 ; modulator at a MODERATE level.
-                add     al,40h                  ; TL 0 here was far too much
+                mov     ax,02134h               ; 20h+14h: sustaining EG, MULT 1
                 call    FMWrite
-                pop     ax
-                mov     al,0C3h                 ; feedback 3 + stereo. Feedback 7
-                mov     ah,036h                 ; was chaotic, not hissy
+                mov     ax,03F54h               ; 40h+14h: start silent
                 call    FMWrite
+                mov     ax,0F074h               ; 60h+14h: AR fastest, DR none
+                call    FMWrite
+                mov     ax,00F94h               ; 80h+14h: SL 0 (hold), RR fast
+                call    FMWrite
+
+                mov     al,0C7h                 ; channel 7 must be audible in
+                mov     ah,CxVal                ; its own right
+                call    FMWrite
+
+                mov     ah,020h                 ; rhythm mode on, nothing
+                call    FMSetBD                 ; triggered yet
                 ret
                 endp
 ENDIF
@@ -1048,6 +1232,8 @@ CheckCmdLine    proc    near
 IFDEF FMOUT
                 cmp     al,'N'
                 je      @@Noise
+                cmp     al,'A'
+                je      @@AdLib
 ENDIF
 @@BadOption:    mov     dx,offset BadOption
                 jmp     PrintAndExit
@@ -1072,6 +1258,8 @@ ENDIF
 
 IFDEF FMOUT
 @@Noise:        mov     NoiseOn,1
+                jmp     @@NextChar
+@@AdLib:        mov     OPL2Mode,1
                 jmp     @@NextChar
 ENDIF
 

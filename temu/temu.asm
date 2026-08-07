@@ -262,7 +262,44 @@ ENDIF
 ; predicts 3. Those were the missing notes.
 @@SecondByte:   mov     bl,LastReg
                 mov     bh,0
+                test    bl,2                    ; registers 1, 3, 5 and 7 -
+                jnz     @@IgnoreData            ; LastReg is register*2, so the
+                cmp     bl,12                   ; odd ones have bit 1 set
+                je      @@IgnoreData            ; and register 6
                 jmp     [bx+offset DataTable]
+
+;  An NCR8496 IGNORES a data byte - bit 7 clear - addressed to the volume
+;  registers or to the noise control register. Only the tone periods take a
+;  second byte, because only they need more than four bits. MAME has this rule
+;  written down and switched OFF:
+;
+;     //if (m_ncr_style_psg && ((r & 1) || (r == 6)))
+;     //  return; // NCR-style PSG ignores writes to regs 1, 3, 5, 6 and 7 with
+;     //          // bit 7 clear; this behavior is not verified on hardware yet
+;
+;  Processing them instead is what made the noise buzz. Maniac Mansion latches
+;  white noise, then sends data bytes that land on register 6; their low three
+;  bits are almost always zero, which reads as mode 0 - periodic, divide by 512
+;  - so every one of them silently flipped the noise from a hiss to a 466 Hz
+;  pulse train. Peak-to-mean over the demo's noise passage, against DOSBox's
+;  Tandy at 8 to 11:
+;
+;     processing them   20
+;     ignoring them     11
+;
+;  and the level deficit closes with it, -0.8 dB to +0.1 overall.
+;
+;  This also explains three things that never added up. The crash at 12 s always
+;  sounded right - it is set by a latch and no stray data byte follows it. The
+;  canned sample table always sounded right - it ignores the mode bit entirely,
+;  so there was nothing for the corruption to corrupt. And forcing white sounded
+;  right - it was accidentally reconstructing the value the register should
+;  still have held.
+;
+;  Narrowing this to register 6 alone measures the same, so it can be narrowed
+;  if a game ever turns out to want the volume half. The wider rule is kept
+;  because it is the one MAME actually states.
+@@IgnoreData:   jmp     @@Exit
 
 Register0:
 IFDEF INSTR

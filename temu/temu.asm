@@ -463,10 +463,12 @@ DTone:          mov     bh,0
                 or      al,dl
                 and     ax,3FFh
                 mov     word ptr [bx+offset VoiceFreq],ax
-                call    Sound
-                cmp     bl,4                    ; tone 2 only
-                jne     @@NoTrack
-                call    NoiseTracks
+                push    bx                      ; Sound overwrites BX with a
+                call    Sound                   ; FreqOffs pointer, so the
+                pop     bx                      ; channel has to survive it -
+                cmp     bl,4                    ; testing BL afterwards was
+                jne     @@NoTrack               ; testing a table address, and
+                call    NoiseTracks             ; tone 2's DATA bytes then never
 @@NoTrack:      jmp     @@Exit
 
 JumpTable:      dw      offset Register0,offset Register1

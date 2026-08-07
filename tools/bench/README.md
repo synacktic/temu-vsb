@@ -52,6 +52,25 @@ Three things worth keeping in mind:
 - Counts are bit-repeatable run to run, so differences of a few hundred are
   real. Anything at the level of one or two counts is not.
 
+## After optimisation
+
+Per trapped write, before and after:
+
+    SB / speaker  tone           2.15 us -> 1.92 us   1.12x
+    SB / speaker  noise ctrl     2.33 us -> 1.94 us   1.20x
+    SB DAC        tone           2.30 us -> 2.06 us   1.12x
+    SB DAC        noise ctrl     2.49 us -> 2.09 us   1.19x
+    OPL3          tone          68.85 us -> 29.18 us  2.36x
+    hybrid        tone          83.59 us -> 30.01 us  2.79x
+
+Idle cost is unchanged in every case, because none of this touched the
+interrupt handler. Reducing THAT means changing how samples reach the hardware -
+the PC speaker path is already half the cost of the SB DAC path, and getting
+below it would mean DMA rather than direct-DAC writes.
+
+Build with `/dINSTR` to get the `/I` counters back; the default build no longer
+carries them.
+
 These are DOSBox cycles, not a real 386. Ordinary instruction work should carry
 over reasonably; anything dominated by port I/O - SBOut's polling, the OPL
 settling delays - is real ISA bus traffic and may cost relatively MORE on the

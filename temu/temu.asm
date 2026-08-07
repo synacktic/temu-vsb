@@ -226,12 +226,19 @@ OutC0_AL        proc    near
                 mov     bx,@gdData
                 mov     ds,bx
 
+IFDEF INSTR
                 inc     SNWrites
+ENDIF
                 test    al,80h
                 jz      @@CountData
+IFDEF INSTR
                 inc     SNLatch
+ENDIF
                 jmp     @@Counted
-@@CountData:    inc     SNData
+@@CountData:
+IFDEF INSTR
+                inc     SNData
+ENDIF
 @@Counted:
                 test    al,80h
                 jz      @@SecondByte
@@ -257,7 +264,10 @@ OutC0_AL        proc    near
                 mov     bh,0
                 jmp     [bx+offset DataTable]
 
-Register0:      inc     SNTone
+Register0:
+IFDEF INSTR
+                inc     SNTone
+ENDIF
                       and     ax,0Fh
                 mov     bx,VoiceFreq[0]
                 and     bx,3F0h
@@ -266,13 +276,19 @@ Register0:      inc     SNTone
                 mov     VoiceFreq[0],ax
                 call    Sound
                 jmp     @@Exit
-Register1:      inc     SNVol
+Register1:
+IFDEF INSTR
+                inc     SNVol
+ENDIF
                       and     ax,0Fh
                 xor     al,0Fh
                 inc     al
                 mov     Volume1,al
                 jmp     @@Exit
-Register2:      inc     SNTone
+Register2:
+IFDEF INSTR
+                inc     SNTone
+ENDIF
                       and     ax,0Fh
                 mov     bx,VoiceFreq[2]
                 and     bx,3F0h
@@ -281,13 +297,19 @@ Register2:      inc     SNTone
                 mov     VoiceFreq[2],ax
                 call    Sound
                 jmp     @@Exit
-Register3:      inc     SNVol
+Register3:
+IFDEF INSTR
+                inc     SNVol
+ENDIF
                       and     al,0Fh
                 xor     al,0Fh
                 inc     al
                 mov     Volume2,al
                 jmp     @@Exit
-Register4:      inc     SNTone
+Register4:
+IFDEF INSTR
+                inc     SNTone
+ENDIF
                       and     ax,0Fh
                 mov     bx,VoiceFreq[4]
                 and     bx,3F0h
@@ -296,13 +318,19 @@ Register4:      inc     SNTone
                 mov     VoiceFreq[4],ax
                 call    Sound
                 jmp     @@Exit
-Register5:      inc     SNVol
+Register5:
+IFDEF INSTR
+                inc     SNVol
+ENDIF
                       and     al,0Fh
                 xor     al,0Fh
                 inc     al
                 mov     Volume3,al
                 jmp     @@Exit
-Register6:      inc     SNNoise
+Register6:
+IFDEF INSTR
+                inc     SNNoise
+ENDIF
                 mov     dl,al
                 and     dl,07h
                 mov     dh,NoiseReg
@@ -318,11 +346,14 @@ Register6:      inc     SNNoise
                 and     al,03h
                 cmp     al,3
                 je      @@TrackTone2
-                mov     cl,al
-                add     cl,5
-                mov     ax,1
-                shl     ax,cl
-                jmp     @@GotPeriod
+                mov     bl,al                   ; one of the three fixed rates.
+                xor     bh,bh                   ; Both its period and its phase
+                shl     bx,1                    ; increment are known before the
+                mov     ax,NoisePerTab[bx]      ; game ever runs, so this path
+                mov     NoisePeriod,ax          ; needs no 32-bit divide at all -
+                mov     ax,NoiseIncTab[bx]      ; it was costing 0.85us on every
+                mov     NoiseInc,ax             ; write to the noise register
+                jmp     @@Exit
 @@TrackTone2:   mov     ax,VoiceFreq[4]
                 shl     ax,1
 @@GotPeriod:    mov     NoisePeriod,ax
@@ -341,7 +372,10 @@ Register6:      inc     SNNoise
 @@NoiseSilent:  mov     word ptr NoiseInc,0
                 mov     word ptr NoisePeriod,0
                 jmp     @@Exit
-Register7:      inc     SNVol
+Register7:
+IFDEF INSTR
+                inc     SNVol
+ENDIF
                       and     al,0Fh
                 xor     al,0Fh
                 inc     al
@@ -384,6 +418,8 @@ JumpTable:      dw      offset Register0,offset Register1
                 dw      offset Register4,offset Register5
                 dw      offset Register6,offset Register7
 NoiseFreq       dw      0008h,000Ch,0010h,0018h
+NoisePerTab     dw      32,64,128               ; the three fixed noise periods
+NoiseIncTab     dw      3 dup(0)                ; their increments, built at init
 NoiseLFSR       dw      08000h
 NoiseAcc        dw      0
 NoiseWhite      db      0
@@ -406,15 +442,20 @@ Sound           proc    near
 ;  the MinFreq test below silenced it instead, which simply lost those notes.
                 or      ax,ax
                 jnz     @@NotZero
+IFDEF INSTR
                 inc     SNZeroPeriod
+ENDIF
                 mov     ax,400h
-@@NotZero:      cmp     ax,SNMinPeriod
+@@NotZero:
+IFDEF INSTR
+                cmp     ax,SNMinPeriod
                 jae     @@NotMin
                 mov     SNMinPeriod,ax
 @@NotMin:       cmp     ax,SNMaxPeriod
                 jbe     @@NotMax
                 mov     SNMaxPeriod,ax
 @@NotMax:
+ENDIF
                 cmp     ax,13
 MinFreq         equ     word ptr $-2
                 ja      @@Compute
@@ -425,7 +466,10 @@ MinFreq         equ     word ptr $-2
                 div     cx
                 mov     [bx],ax
                 retn
-@@Zero:         inc     SNSilenced
+@@Zero:
+IFDEF INSTR
+                inc     SNSilenced
+ENDIF
                 xor     ax,ax
                 mov     [bx],ax
                 retn
@@ -602,6 +646,7 @@ FMWrite         proc    near
                 mov     dx,OPLidx
                 out     dx,al
                 mov     cx,6                    ; index settling
+IdxDelay        equ     word ptr $-2
 @@d1:           in      al,dx
                 loop    @@d1
                 inc     dx
@@ -609,6 +654,7 @@ FMWrite         proc    near
                 out     dx,al
                 dec     dx
                 mov     cx,24                   ; data settling
+DatDelay        equ     word ptr $-2
 @@d2:          in      al,dx
                 loop    @@d2
                 pop     cx
@@ -818,11 +864,24 @@ FMNoisePeriodic proc    near
                 ret
                 endp
 
-;--- refresh every channel from the emulated chip state
+;--- push the emulated chip state to the OPL. Only the channel the write
+;    actually touched: LastReg is the register number doubled, and the registers
+;    pair up as (tone, volume) per channel, so LastReg shifted right twice IS
+;    the channel - 0, 1, 2, or 3 for noise. Reprogramming all four on every
+;    write meant about a dozen OPL register writes, each carrying its settling
+;    delay, to service one byte from the game.
 FMUpdate        proc    near
                 push    ax
                 push    bx
                 push    cx
+                mov     bl,LastReg
+                shr     bl,2
+                xor     bh,bh
+                cmp     bl,1
+                je      @@Ch1
+                cmp     bl,2
+                je      @@Ch2
+                ja      @@Noise
 
                 xor     bl,bl                   ; channel 0
                 mov     cx,VoiceFreq[0]
@@ -830,20 +889,25 @@ FMUpdate        proc    near
                 mov     al,Volume1
                 xor     bl,bl
                 call    FMSetVol
+                jmp     @@NoNoiseCh
 
-                mov     bl,1
+@@Ch1:          mov     bl,1
                 mov     cx,VoiceFreq[2]
                 call    FMSetPitch
                 mov     al,Volume2
                 mov     bl,1
                 call    FMSetVol
+                jmp     @@NoNoiseCh
 
-                mov     bl,2
+@@Ch2:          mov     bl,2
                 mov     cx,VoiceFreq[4]
                 call    FMSetPitch
                 mov     al,Volume3
                 mov     bl,2
                 call    FMSetVol
+                jmp     @@NoNoiseCh
+
+@@Noise:
 
 IFDEF HYBRID
                 jmp     short @@NoNoiseCh       ; noise comes from the DAC here
@@ -924,6 +988,8 @@ FMInit          proc    near
                 add     SnareBias,5             ; the snare plays through that
                                                 ; same table but is not a
                                                 ; half-sine, so undo it there
+                                                ; the delays stay at their OPL2
+                                                ; values in this mode
                 mov     WaveNum,1               ; half-sine. Waveform 3 looks
                                                 ; more square-like, but it
                                                 ; repeats TWICE per cycle, so
@@ -933,7 +999,21 @@ FMInit          proc    near
                                                 ; Waveform 1 keeps the pitch.
                 mov     CxVal,000h              ; no stereo bits on an OPL2 -
                 jmp     short @@Waves           ; those bits are feedback there
-@@IsOPL3:       mov     dx,OPLidx2              ; register 105h: OPL3 NEW bit,
+@@IsOPL3:       mov     IdxDelay,2              ; The 6 and 24 reads these start
+                mov     DatDelay,2              ; at are OPL2 settling times -
+                                                ; 3.3us after an index and 23us
+                                                ; after data, which at roughly
+                                                ; 1us per ISA access is what they
+                                                ; buy. An OPL3 specifies about
+                                                ; 0.28us for both, so 2 reads is
+                                                ; still an order of magnitude of
+                                                ; margin and cuts 30 bus cycles
+                                                ; per register write to 4.
+                                                ; NOTE: DOSBox has no settling
+                                                ; requirement whatever, so it
+                                                ; CANNOT validate this. It needs
+                                                ; checking on real hardware.
+                mov     dx,OPLidx2              ; register 105h: OPL3 NEW bit,
                 mov     al,05h                  ; without which waveforms 4-7
                 out     dx,al                   ; (and 6 = square) do not exist
                 mov     cx,6
@@ -1394,6 +1474,21 @@ ENDIF
                 inc     dx
                 shl     dx,1
                 mov     MinFreq,dx
+
+                xor     bx,bx                   ; phase increments for the three
+                mov     cx,32                   ; fixed noise rates. TimerFreq is
+@@NoiseTab:     mov     ax,3000h                ; fixed by now, so these never
+                mul     TimerFreq               ; change and Register6 can just
+                cmp     dx,cx                   ; look them up
+                jb      @@NTSafe
+                mov     ax,0FFFFh
+                jmp     short @@NTStore
+@@NTSafe:       div     cx
+@@NTStore:      mov     NoiseIncTab[bx],ax
+                shl     cx,1
+                add     bx,2
+                cmp     bx,6
+                jb      @@NoiseTab
 ;░▒▓█ Compute volume scaling table █▓▒░
                 mov     bx,offset VolumeTable
                 push    cs

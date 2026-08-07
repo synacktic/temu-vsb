@@ -623,6 +623,16 @@ NoiseOn         db      0
 ; channel rather than being ignored.
 OPL2Mode        db      0
 TrackNoise      db      0                       ; /R - see FMNoiseWhite
+;  /F. Freezing channel 7's phase means rm_hh_bit8 never toggles, and the snare
+;  formula then yields only +max or 0 - it goes unipolar and drops 6 dB. Every
+;  measurement here says that is a loss, and by ear on a real tune it is not:
+;  it was picked out immediately as much the closest of the OPL options. Turning
+;  the bipolar snare down by the same 6 dB does NOT reproduce it, so the level
+;  is not the explanation and the waveform itself is doing something none of
+;  the metrics used here capture. Left as a switch rather than a default until
+;  that is understood, because shipping a thing that measures worse on every
+;  axis needs a better reason than one listener on one tune.
+FreezeNoise     db      0
 WaveNum         db      6                       ; 6 = square (OPL3), 3 on OPL2
 CxVal           db      030h                    ; feedback 0, FM, both speakers
 RhythmState     db      0FFh                    ; last value written to BDh
@@ -849,7 +859,14 @@ FMNoiseWhite    proc    near
                 push    ax
                 push    bx
                 push    cx
-                mov     cx,3200                 ; ~35 Hz, deliberately. See above
+                cmp     FreezeNoise,0           ; /F freezes channel 7 outright
+                je      @@NotFrozen
+                mov     ax,000A7h               ; fnum 0, block 0, written
+                call    FMWrite                 ; straight to the registers -
+                mov     ax,000B7h               ; FMSetPitch cannot reach fnum 0,
+                call    FMWrite                 ; since 2359296/cx with cx maxing
+                jmp     short @@PitchDone       ; at 65535 bottoms out at 36
+@@NotFrozen:    mov     cx,3200                 ; ~35 Hz, deliberately. See above
                 cmp     TrackNoise,0            ; /R puts the old rate-tracking
                 je      @@PitchSet              ; behaviour back, for comparison
                 mov     ax,NoisePeriod
@@ -867,7 +884,7 @@ FMNoiseWhite    proc    near
                 mov     bl,7                    ; stray Bx key-on would fight it
                 call    FMSetPitch
                 mov     KeyOnBit,20h
-
+@@PitchDone:
                 movzx   bx,Volume4
                 cmp     bl,16
                 jbe     @@InRange
@@ -1387,6 +1404,8 @@ IFDEF FMOUT
                 je      @@AdLib
                 cmp     al,'R'
                 je      @@RateTrack
+                cmp     al,'F'
+                je      @@FreezeN
 ENDIF
 @@BadOption:    mov     dx,offset BadOption
                 jmp     PrintAndExit
@@ -1415,6 +1434,8 @@ IFDEF FMOUT
 @@AdLib:        mov     OPL2Mode,1
                 jmp     @@NextChar
 @@RateTrack:    mov     TrackNoise,1
+                jmp     @@NextChar
+@@FreezeN:      mov     FreezeNoise,1
                 jmp     @@NextChar
 ENDIF
 

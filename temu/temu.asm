@@ -769,7 +769,7 @@ FMSetBD         proc    near
 ;    spectral centroid against the reference (white period 32 = 1780 Hz):
 ;
 ;      hi-hat       5466   far too bright
-;      top cymbal   1259   about right, but 34 dB quieter than the rest
+;      top cymbal   1259   a misreading - see below
 ;      snare        2307   close, and at full level
 ;
 ;    and, decisively, only the SNARE tracks pitch. Its output is noise mixed
@@ -781,6 +781,37 @@ FMSetBD         proc    near
 ;
 ;    So: snare drum, with channel 7 pitched at 25 times the SN76496's noise
 ;    period. That factor puts period 32 on 137 Hz, which measures 1780.
+;
+;    The top cymbal figure above was wrong twice over. Its 34 dB deficit was
+;    an operator it needed left unconfigured, and once that was fixed it proved
+;    loud AND bright, not dark - the 1259 had been a noise floor. And it does
+;    not use the noise generator at ALL. From the chip's own algorithm:
+;
+;      hi-hat   pg_phase_out = rm_xor << 9
+;               | ((rm_xor ^ (noise & 1)) ? 0D0h : 034h)
+;      snare    pg_phase_out = (rm_hh_bit8 << 9)
+;               | ((rm_hh_bit8 ^ (noise & 1)) << 8)
+;      cymbal   pg_phase_out = (rm_xor << 9) | 080h        <- no noise term
+;
+;    Only the hi-hat and the snare touch it. The cymbal is pure phase bits, a
+;    metallic tone rather than noise, which is why it measured bright.
+;
+;    That snare formula also explains the spike exactly. rm_hh_bit8 is bit 8 of
+;    a TEN bit phase, so it toggles twice per cycle - the peak lands on 2x
+;    channel 7's frequency, which is where it was measured. And it settles the
+;    rolloff question for good: the noise term is a 23-bit LFSR advancing once
+;    per sample at a rate fixed by the master clock, and every other term is a
+;    product with it. White in, white out. No arrangement of registers filters
+;    it, so this is a chip limit and not a tuning problem.
+;
+;    Freezing the phase outright (fnum 0) was tried, since bit 8 then never
+;    toggles and the spike cannot exist. It measures WORSE - 9.38 against 9.26 -
+;    and 5.6 dB quieter, because a frozen bit 8 leaves the snare emitting only
+;    +max or 0. It goes unipolar and loses half its swing. The slow toggle below
+;    keeps it bipolar, and puts the residual peak near 70 Hz where nothing hears
+;    it. Also tried: maximum frequency, to push the peak to 12.4 kHz above the
+;    reference's content - marginally better on period 32, worse on the others,
+;    and very bright. Both lost to what is already here.
 ;
 ;    CHANNEL 7 IS PARKED LOW AND DOES NOT TRACK THE NOISE RATE. It used to, at
 ;    25 times the period, chosen to make the spectral CENTROID match. That was

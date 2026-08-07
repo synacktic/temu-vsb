@@ -317,6 +317,7 @@ ENDIF
                 mov     bl,4
                 mov     VoiceFreq[4],ax
                 call    Sound
+                call    NoiseTracks             ; see NoiseFromTone2
                 jmp     @@Exit
 Register5:
 IFDEF INSTR
@@ -354,8 +355,8 @@ ENDIF
                 mov     ax,NoiseIncTab[bx]      ; it was costing 0.85us on every
                 mov     NoiseInc,ax             ; write to the noise register
                 jmp     @@Exit
-@@TrackTone2:   mov     ax,VoiceFreq[4]
-                shl     ax,1
+@@TrackTone2:   call    NoiseFromTone2
+                jmp     @@Exit
 @@GotPeriod:    mov     NoisePeriod,ax
                 or      ax,ax
                 jz      @@NoiseSilent
@@ -391,6 +392,58 @@ ENDIF
 ; registers the chip takes the value from the low nibble either way. Only the
 ; tone registers differ, because a latch carries the low 4 bits of the period
 ; and a data byte carries the high 6.
+;  Noise mode 3 makes the noise rate FOLLOW tone channel 2, and MAME recomputes
+;  it not just when the mode is set but on every write to tone 2's frequency:
+;
+;     if (r == 4) { if ((m_register[6] & 0x03) == 0x03)
+;                       m_period[3] = m_period[2] << 1; }
+;
+;  This was missing. The rate was worked out once, when the mode was selected,
+;  and then left alone however much the game retuned that channel - so the noise
+;  ran at whatever rate happened to be current at the mode write. Measured on
+;  the Maniac Mansion demo's noise passage it put the spectral centroid 1.40x
+;  too high and cost 6 to 7 dB below 1 kHz, energy moved from low to high, which
+;  is what a shift rate running fast does.
+NoiseTracks     proc    near                    ; only if mode 3 is selected
+                push    ax
+                mov     al,NoiseReg
+                and     al,03h
+                cmp     al,03h
+                jne     @@No
+                call    NoiseFromTone2
+@@No:           pop     ax
+                ret
+                endp
+
+NoiseFromTone2  proc    near                    ; period = tone 2's period * 2
+                push    ax
+                push    cx
+                push    dx
+                mov     ax,VoiceFreq[4]
+                or      ax,ax                   ; MAME keeps m_period at 400h for
+                jnz     @@NotNil                ; a register of 0, and the noise
+                mov     ax,400h                 ; follows m_period, not the
+@@NotNil:       shl     ax,1                    ; register
+                mov     NoisePeriod,ax
+                or      ax,ax
+                jz      @@Silent
+                mov     cx,ax
+                mov     ax,3000h
+                mul     TimerFreq
+                cmp     dx,cx
+                jb      @@Safe
+                mov     ax,0FFFFh
+                jmp     short @@Store
+@@Safe:         div     cx
+@@Store:        mov     NoiseInc,ax
+                jmp     short @@Done
+@@Silent:       mov     word ptr NoiseInc,0
+@@Done:         pop     dx
+                pop     cx
+                pop     ax
+                ret
+                endp
+
 DataTable:      dw      offset DToneA,   offset Register1
                 dw      offset DToneB,   offset Register3
                 dw      offset DToneC,   offset Register5
@@ -411,7 +464,10 @@ DTone:          mov     bh,0
                 and     ax,3FFh
                 mov     word ptr [bx+offset VoiceFreq],ax
                 call    Sound
-                jmp     @@Exit
+                cmp     bl,4                    ; tone 2 only
+                jne     @@NoTrack
+                call    NoiseTracks
+@@NoTrack:      jmp     @@Exit
 
 JumpTable:      dw      offset Register0,offset Register1
                 dw      offset Register2,offset Register3

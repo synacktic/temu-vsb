@@ -77,3 +77,94 @@ lines are comment, recording what was measured and which approaches failed.
 A maintainer could reasonably take tiers 1 and 2 up to PR 7 and stop. The OPL
 work is the most interesting part of this fork and the least likely to be wanted
 in a program whose name is "Tandy emulator for PC speaker and Covox".
+
+---
+
+# Branch layout
+
+The fork is `synacktic/temu-vsb`, whose default branch is `enhanced` so the
+repository page shows the work rather than an unchanged copy of upstream.
+
+    upstream        volkertb/temu-vsb        the original
+    origin          synacktic/temu-vsb       the fork
+
+    main            tracks upstream/main, clean. PR branches fork from here
+    enhanced        everything. Releases are built from this
+    fix/*           one branch per PR, each off main, each self-contained
+
+Do NOT branch a PR off `enhanced` - it carries thirty commits upstream has never
+seen, and a PR from it would ask a maintainer to take all of them.
+
+## The four PR branches, ready to send
+
+| branch | commit | state |
+|--------|--------|-------|
+| `fix/volume-table` | 2747d37 | cherry-picked clean |
+| `fix/tone-pitch` | 3fdc578 | cherry-picked clean |
+| `fix/data-byte-register` | ab800d9 | hand-authored against upstream |
+| `fix/ncr-data-byte` | ec9d622 | stacked on the one above |
+
+The last two would not cherry-pick: the data-byte fix was originally written
+after the instrumentation commit, and the NCR rule sits on top of it. Both were
+written fresh against `dec4656`, and both assemble.
+
+`fix/ncr-data-byte` is stacked deliberately - it cannot exist without the
+register-dispatch fix beneath it, so send them in that order or squash them.
+
+STILL UNVERIFIED: the hand-authored data-byte fix assembles and produces the
+right size, but has not been A/B'd against unmodified upstream. Upstream predates
+/B, so it has to be tested through the PC speaker or a Covox, and the first
+attempt at that came back silent from both builds - the test rig, not the fix.
+Do that before sending.
+
+## The noise-rate fix is NOT here, and why
+
+`f9b7ecc` (the rate following tone 2 in mode 3) will not cherry-pick either, and
+unlike the other two it cannot simply be rewritten. It operates on NoiseInc,
+which only exists once the LFSR is in. Upstream drives its noise from Freq4 out
+of the NoiseFreq table, whose fourth entry is a fixed 0018h - upstream never
+implemented tracked mode at all. Worse, the noise phase runs on a different
+scale from the tones (a 2048-entry table indexed by position>>5 against 256 by
+>>8), so the conversion needs working out rather than transcribing.
+
+It is a real MAME conformance gap and worth sending eventually, but as new work
+against the table-based noise, with its own testing.
+
+# The SN/NCR question
+
+Selectable chip behaviour costs about 30 lines, but it lands in four places and
+three of them are inside PRs above:
+
+| site | code | lands in |
+|------|-----:|----------|
+| `SetChipType`, the parameter table | 18 | new |
+| ISR LFSR - taps, mask, invert made patchable | 12 | the LFSR PR |
+| `Register6` - reset-rule branch | 2 | the LFSR PR |
+| `OutC0_AL` - data-byte branch | 2 | `fix/ncr-data-byte` |
+| `/C` switch, variable, reconfig entry | 6 | new |
+
+Plus one thing that is not a line count: the shift register had to widen from 16
+to 32 bits, because the TI feedback mask is 17 bits (10000h). That changes the
+ISR's inner loop for BOTH chips, in a path that runs 12000 times a second.
+
+**If upstream defaults to NCR** and SN is a later patch: the LFSR PR stays at 68
+lines with the constants folded in, the register stays 16-bit, and
+`fix/ncr-data-byte` stays at 5 lines. The SN patch afterwards costs ~30 lines
+plus the widening, and reopens both files.
+
+**If upstream defaults to SN** and NCR is a later patch: the 32-bit register is
+needed anyway, so that saving is not available. But `fix/ncr-data-byte`
+disappears entirely - the SN's behaviour IS "apply the byte", so there is
+nothing to fix. The NCR patch afterwards costs ~35 lines and reintroduces that
+logic as a branch.
+
+So the honest framing changes with the default. Under SN, the NCR rule is not a
+bug fix at all; it is an optional compatibility feature, and given MAME ships it
+disabled and MiSTer's Tandy core does not implement it, a maintainer could
+reasonably take that view.
+
+WHAT WOULD SETTLE IT: how many Tandy titles actually send a stray data byte to
+register 6. If most do, NCR is plainly the right default. If Maniac Mansion is
+unusual, it is a compatibility option. The probe already exists - it is the
+build that gates the noise on one bit of the noise register at a time - so
+pointing it at a batch of games is cheap.

@@ -9,6 +9,7 @@ Header          db      '■─[ TEMU ]─────────────�
                 db      '│ (C)opyright >',??date,'< by FRIENDS software │',0Dh,0Ah
                 db      '│ Version 3.03              TEMU /? for help │',0Dh,0Ah
                 db      '■────────────────────────────────────────────■',0Dh,0Ah,'$'
+NoOPL           db      'No OPL chip found at 388h.',0Dh,0Ah,'$'
 ReconfOK        db      'TEMU reconfigured.',0Dh,0Ah,'$'
 NoResident      db      'No resident TEMU to reconfigure.',0Dh,0Ah,'$'
 BadOption       db      '■─[ TEMU ]─────────────────────────[ Error ]─■',0Dh,0Ah

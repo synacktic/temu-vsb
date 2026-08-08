@@ -1165,8 +1165,64 @@ DACport         equ     word ptr $-2
 ; entirely is the obvious next optimisation, but this is the safe wiring-up.)
 FMPatch:        db      090h,090h,090h,090h
 
+;  Is there an OPL at 388h, and which one? The timer test is the standard probe:
+;  mask and reset both timers, check the status register reads clear, start
+;  timer 1, wait for it to expire, and check both timer bits have set. A port
+;  with nothing on it does neither.
+;
+;  OPL2 against OPL3 is then bits 1 and 2 of the status register - an OPL2
+;  leaves them set, an OPL3 reads them back clear.
+;
+;  al returns 0 for nothing, 1 for an OPL2, 2 for an OPL3.
+DetectOPL       proc    near
+                push    dx
+                push    cx
+                mov     ax,06004h               ; mask both timers
+                call    FMWrite
+                mov     ax,08004h               ; reset the IRQ flags
+                call    FMWrite
+                mov     dx,OPLidx
+                in      al,dx
+                and     al,0E0h                 ; status must read clear
+                jnz     @@None
+                mov     ax,0FF02h               ; timer 1 preset
+                call    FMWrite
+                mov     ax,02104h               ; and start it
+                call    FMWrite
+                mov     dx,OPLidx               ; ~80us, one ISA read apiece
+                mov     cx,100
+@@Wait:         in      al,dx
+                loop    @@Wait
+                in      al,dx
+                and     al,0E0h                 ; both timer bits set now
+                cmp     al,0C0h
+                jne     @@None
+                mov     ax,06004h               ; put the timers back
+                call    FMWrite
+                mov     ax,08004h
+                call    FMWrite
+                mov     dx,OPLidx
+                in      al,dx
+                and     al,006h                 ; an OPL2 leaves these set
+                jz      @@Three
+                mov     al,1
+                jmp     short @@Out
+@@Three:        mov     al,2
+                jmp     short @@Out
+@@None:         xor     al,al
+@@Out:          pop     cx
+                pop     dx
+                ret
+                endp
+
 FMInit          proc    near
-                cmp     OPL2Mode,0
+                call    DetectOPL               ; believe the chip over the
+                or      al,al                   ; command line - /A can still
+                jz      @@NoChip                ; force OPL2 on an OPL3, but an
+                cmp     al,1                    ; OPL2 is never driven as an
+                jne     @@Probed                ; OPL3 just because /A was left
+                mov     OPL2Mode,1              ; off
+@@Probed:       cmp     OPL2Mode,0
                 je      @@IsOPL3
                 mov     bx,offset OPLvol+2      ; a half-sine is about 8 dB
                 mov     cx,15                   ; quieter than the OPL3 square,
@@ -1299,6 +1355,8 @@ FMInit          proc    near
                 mov     ah,020h                 ; rhythm mode on, nothing
                 call    FMSetBD                 ; triggered yet
                 ret
+@@NoChip:       mov     dx,offset NoOPL
+                jmp     PrintAndExit
                 endp
 
 ;  The two hybrid slots. Hand-encoded for the same reason SBPatch is: a short

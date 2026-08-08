@@ -24,6 +24,38 @@ depends on another.
 | 4 | Noise rate follows tone 2 when mode 3 is selected | 51 | Includes the BX-clobber fix it depends on |
 | 5 | An NCR ignores data bytes to volume and noise registers | 5 | Five lines. The buzz |
 
+### Evidence for PR 1, from the SN76489 reference
+
+SMS Power's SN76489 documentation names this exact bug as a known
+inaccurate-emulator pattern, with a game and a symptom:
+
+> There were a couple of ways to handle SN76489 writes in older, inaccurate
+> emulators:
+> - Latch only the tone registers, and leave them latched when other types of
+>   data (volume, noise) are written. This gives a "squawk" effect on SMS Micro
+>   Machines' title screen, which drowns out the "eek".
+> - Latch tone registers, and "unlatch" when other types are written. When a
+>   data byte is written with it unlatched, the data is discarded. This fixes
+>   the "squawk" but leaves the "eek".
+
+The first is what TEMU did: LastChannel is only ever written inside Sound, so it
+only ever names a TONE channel. The correct rule is stated plainly in the same
+document - "The latched register is NEVER cleared by a data byte" - which is
+what LastReg implements. Worth quoting in the PR; it is independent of anything
+measured here.
+
+The same document settles the SN half of the chip question. A data byte DOES
+reach the 4-bit registers on a TI part: "If a data byte is written, the low 4
+bits of DDDDDD update the 4-bit volume value. However, this is unnecessary", and
+for the noise register "its low 3 bits update the shift rate and mode in the
+same way". So the two chips genuinely differ, and it is not possible that both
+ignore the byte.
+
+Note the irony for PR 5: the NCR's reported hardware behaviour - discard the
+data byte for those registers - is listed above as the SECOND wrong way to
+emulate a TI chip. What the SN76489 world calls an emulator inaccuracy appears
+to be what the clone actually does.
+
 **PR 5 needs an honest preamble.** MAME ships this rule commented out and marked
 not-hardware-verified. The MiSTer Tandy core does not implement it at all - it
 uses jotego's JT89, an SN76489AN clone, which keeps those bytes. DOSBox enables

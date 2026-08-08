@@ -200,19 +200,17 @@ OutC0_AL        proc    near
                 mov     cl,3
                 shr     bl,cl
                 and     bx,0Eh
+                mov     LastReg,bl              ; register*2, whatever its type
                 jmp     [bx+offset JumpTable]
 
-@@SecondByte:   mov     bx,LastChannel
-                mov     ah,0
-                mov     cl,4
-                shl     ax,cl
-                mov     dl,[bx+offset VoiceFreq]
-                and     dl,15
-                or      al,dl
-                and     ax,3FFh
-                mov     word ptr [bx+offset VoiceFreq],ax
-                call    Sound
-                jmp     @@Exit
+;  A data byte updates whichever register was latched last, of ANY type. This
+;  read LastChannel, which is only written inside Sound and so only ever names a
+;  TONE channel, and it always applied the byte as frequency high bits. A data
+;  byte following a volume or noise latch therefore corrupted an unrelated tone
+;  channel's period.
+@@SecondByte:   mov     bl,LastReg
+                mov     bh,0
+                jmp     [bx+offset DataTable]
 
 Register0:      and     ax,0Fh
                 mov     bx,VoiceFreq[0]
@@ -270,6 +268,34 @@ JumpTable:      dw      offset Register0,offset Register1
                 dw      offset Register2,offset Register3
                 dw      offset Register4,offset Register5
                 dw      offset Register6,offset Register7
+
+DataTable:      dw      offset DToneA,   offset Register1
+                dw      offset DToneB,   offset Register3
+                dw      offset DToneC,   offset Register5
+                dw      offset Register6,offset Register7
+
+;  Volume and noise data bytes reuse the latch handlers unchanged: for those
+;  registers the chip takes the value from the low nibble either way. Only the
+;  tone registers differ, because a latch carries the low 4 bits of the period
+;  and a data byte the high 6.
+DToneA:         mov     bl,0
+                jmp     short DTone
+DToneB:         mov     bl,2
+                jmp     short DTone
+DToneC:         mov     bl,4
+DTone:          mov     bh,0
+                mov     ah,0
+                mov     cl,4
+                shl     ax,cl
+                mov     dl,[bx+offset VoiceFreq]
+                and     dl,15
+                or      al,dl
+                and     ax,3FFh
+                mov     word ptr [bx+offset VoiceFreq],ax
+                call    Sound
+                jmp     @@Exit
+
+LastReg         db      0
 NoiseFreq       dw      0008h,000Ch,0010h,0018h
 OutC0_AL        endp
 

@@ -651,7 +651,6 @@ OutMode         db      OUT_SB                  ; /S /B /L# /O /Y
 UseOPL          db      0                       ; set at install for OPL, hybrid
 NoiseImpl       db      0                       ; 0 = LFSR, 1 = canned table (/W)
 ChipIsSN        db      0                       ; 0 = NCR8496, 1 = SN76496 (/C)
-Reconfig        db      0                       ; /Z - retune a resident copy
 SBBase          dw      0220h                   ; /B, /Bxxx, or the BLASTER var
 Counter         dw      0
 DSSfreqbuff     dw      0
@@ -752,14 +751,12 @@ OPLvol          db      63,63,42,40,37,34,32,29,26,24,21,18,16,13,10,8,5
 ; MULT-15 modulator against channel 3's carrier: high OPL feedback goes chaotic
 ; and produces strong LOW frequency content, a slow rumble that buried the three
 ; tone channels. That is gone. See FMNoiseWhite for what replaced it.
-NoiseOn         db      0
 
 ; /A restricts output to what an OPL2 can do: no NEW bit, no second register
 ; bank, waveform 3 instead of 6, and no stereo bits in the Cx registers - on an
 ; OPL2 those bits are feedback, so writing 30h there would misconfigure the
 ; channel rather than being ignored.
 OPL2Mode        db      0
-TrackNoise      db      0                       ; /R - see FMNoiseWhite
 ;  /F. Freezing channel 7's phase means rm_hh_bit8 never toggles, and the snare
 ;  formula then yields only +max or 0 - it goes unipolar and drops 6 dB. Every
 ;  measurement here says that is a loss, and by ear on a real tune it is not:
@@ -769,7 +766,6 @@ TrackNoise      db      0                       ; /R - see FMNoiseWhite
 ;  the metrics used here capture. Left as a switch rather than a default until
 ;  that is understood, because shipping a thing that measures worse on every
 ;  axis needs a better reason than one listener on one tune.
-FreezeNoise     db      0
 WaveNum         db      6                       ; 6 = square (OPL3), 3 on OPL2
 CxVal           db      030h                    ; feedback 0, FM, both speakers
 RhythmState     db      0FFh                    ; last value written to BDh
@@ -996,26 +992,16 @@ FMNoiseWhite    proc    near
                 push    ax
                 push    bx
                 push    cx
-                cmp     FreezeNoise,0           ; /F freezes channel 7 outright
-                je      @@NotFrozen
-                mov     ax,000A7h               ; fnum 0, block 0, written
-                call    FMWrite                 ; straight to the registers -
-                mov     ax,000B7h               ; FMSetPitch cannot reach fnum 0,
-                call    FMWrite                 ; since 2359296/cx with cx maxing
-                jmp     short @@PitchDone       ; at 65535 bottoms out at 36
-@@NotFrozen:    mov     cx,3200                 ; ~35 Hz, deliberately. See above
-                cmp     TrackNoise,0            ; /R puts the old rate-tracking
-                je      @@PitchSet              ; behaviour back, for comparison
-                mov     ax,NoisePeriod
-                mov     cx,ax
-                shl     ax,1
-                add     ax,cx                   ; 3P
-                shl     ax,3                    ; 24P
-                add     ax,cx                   ; 25P
-                cmp     ax,1700
-                jbe     @@PitchOK
-                mov     ax,1700
-@@PitchOK:      mov     cx,ax
+                mov     ax,000A7h               ; channel 7 is FROZEN: fnum 0,
+                call    FMWrite                 ; block 0, straight to the
+                mov     ax,000B7h               ; registers. With the phase
+                call    FMWrite                 ; stopped rm_hh_bit8 never
+                                                ; toggles, so the snare cannot
+                                                ; make its tonal spike at twice
+                                                ; channel 7's frequency. Every
+                                                ; measure called this worse and
+                                                ; every listener called it
+                                                ; better - the ear won.
 @@PitchSet:
                 mov     KeyOnBit,0              ; BDh does the keying here; a
                 mov     bl,7                    ; stray Bx key-on would fight it
@@ -1119,9 +1105,6 @@ FMUpdate        proc    near
                 jmp     @@NoNoiseCh
 
 @@Noise:        cmp     OutMode,OUT_HYBRID      ; in the hybrid the DAC has it
-                je      @@NoNoiseCh
-                ; the noise channel, only if /N was given
-                cmp     NoiseOn,0
                 je      @@NoNoiseCh
                 cmp     NoiseWhite,0
                 jne     @@White
@@ -1414,9 +1397,6 @@ ReconfList      dw      offset PatchHere,4
                 dw      offset UseOPL,1
                 dw      offset NoiseImpl,1
                 dw      offset ChipIsSN,1
-                dw      offset NoiseOn,1
-                dw      offset TrackNoise,1
-                dw      offset FreezeNoise,1
                 dw      offset NoiseLFSR,4
                 dw      offset NoiseResetVal,4
                 dw      0,0
@@ -1636,19 +1616,28 @@ CheckUnload     proc    near
                 cmp     al,13
                 je      @@None
                 and     al,0DFh
-                cmp     al,'U'
-                je      DoUnloadRequest         ; never returns
                 cmp     al,'I'
                 je      DoStatsRequest          ; never returns
-                cmp     al,'Z'
-                je      @@GoReconf              ; never returns
+                cmp     al,'H'                  ; the help has to work HERE too:
+                je      @@GoHelp                ; a resident copy leaves the CPU
+                cmp     al,1Fh                  ; in V86 mode, and CheckCPU then
+                je      @@GoHelp                ; refuses to run at all
                 jmp     @@Next
-@@None:         ret
-;  /Z has to read the REST of the command line before it can act, but it must
-;  still happen out here, ahead of CheckCPU - a resident TEMU has the CPU in V86
-;  mode and CheckCPU refuses to run in it, the same reason /U and /I sit here.
-@@GoReconf:     call    CheckCmdLine
+@@None:         ;  Already resident? Then this is a reconfiguration rather than
+                ;  a second install, and no switch is needed to say so. It has
+                ;  to be decided out here, ahead of CheckCPU, which refuses to
+                ;  run once a resident copy holds the CPU in V86 mode.
+                mov     ax,HyperQueryAX
+                mov     bx,HyperMagicBX
+                int     2Fh
+                cmp     ax,HyperHereAX
+                jne     @@Fresh
+                call    ReadBlaster
+                call    CheckCmdLine
                 jmp     DoReconfig              ; never returns
+@@Fresh:        ret
+@@GoHelp:       mov     dx,offset HelpText
+                jmp     PrintAndExit
                 endp
 
 ; Print the resident copy's counters. Like /U this must run before CheckCPU,
@@ -1741,33 +1730,6 @@ LblMin          db      '  smallest period .... $'
 LblMax          db      '  largest period ..... $'
 HexBuf          db      '0000',0Dh,0Ah,'$'
 
-; Ask a resident supervisor to unload. With none there the INT 2Fh simply
-; travels the ordinary multiplex chain and AX comes back unchanged.
-DoUnloadRequest proc    near
-                mov     ax,HyperQueryAX
-                mov     bx,HyperMagicBX
-                int     2Fh
-                cmp     ax,HyperHereAX
-                jne     @@NotResident
-                mov     ax,HyperUnloadAX
-                mov     bx,HyperMagicBX
-                int     2Fh
-;  We come back here IN REAL MODE, resumed by the supervisor, with AX holding
-;  the segment of its now-orphaned block. Releasing it is our job because we are
-;  not the memory being released.
-                push    cs                      ;the supervisor did not preserve
-                pop     ds                      ; our segment registers
-                mov     es,ax
-                mov     ah,49h
-                int     21h
-                jc      @@FreeFailed
-                mov     dx,offset Unloaded
-                jmp     PrintAndExit
-@@FreeFailed:   mov     dx,offset FreeFailed
-                jmp     PrintAndExit
-@@NotResident:  mov     dx,offset NotLoaded
-                jmp     PrintAndExit
-                endp
 
 CheckCmdLine    proc    near
                 cld
@@ -1793,18 +1755,8 @@ CheckCmdLine    proc    near
                 je      @@IRQ0freq
                 cmp     al,'B'
                 je      @@Blaster
-                cmp     al,'U'
-                je      @@Unload
-                cmp     al,'N'
-                je      @@Noise
                 cmp     al,'A'
                 je      @@AdLib
-                cmp     al,'R'
-                je      @@RateTrack
-                cmp     al,'F'
-                je      @@FreezeN
-                cmp     al,'P'
-                je      @@ParkN
                 cmp     al,'O'
                 je      @@OPLout
                 cmp     al,'Y'
@@ -1813,8 +1765,6 @@ CheckCmdLine    proc    near
                 je      @@WaveTab
                 cmp     al,'C'
                 je      @@ChipSN
-                cmp     al,'Z'
-                je      @@Reconf
 @@BadOption:    mov     dx,offset BadOption
                 jmp     PrintAndExit
 
@@ -1833,37 +1783,16 @@ CheckCmdLine    proc    near
                 mov     SBBase,ax
                 jmp     @@NextChar
 
-;  /U asks the ALREADY RESIDENT copy to unload. This instance is an ordinary
-;  real-mode program at this point - CheckCmdLine runs before SwitchToPM - and
-;  under a resident supervisor it is a VM86 guest, so the INT 2Fh below faults
-;  to the supervisor rather than reaching the real IVT. If no supervisor is
-;  loaded the interrupt just travels the normal INT 2Fh chain and AX comes back
-;  unchanged, which is the "not loaded" case.
-@@Unload:       jmp     DoUnloadRequest
 
-@@Noise:        mov     NoiseOn,1
-                jmp     @@NextChar
 @@AdLib:        mov     OPL2Mode,1
                 jmp     @@NextChar
-@@RateTrack:    mov     TrackNoise,1
-                mov     FreezeNoise,0
-                jmp     @@NextChar
-@@FreezeN:      mov     FreezeNoise,1
-                mov     TrackNoise,0
-                jmp     @@NextChar
-@@ParkN:        mov     FreezeNoise,0           ; parked: neither of the above
-                mov     TrackNoise,0
-                jmp     @@NextChar
 @@OPLout:       mov     OutMode,OUT_OPL
-                mov     NoiseOn,1
                 jmp     @@NextChar
 @@Hybrid:       mov     OutMode,OUT_HYBRID
                 jmp     @@NextChar
 @@WaveTab:      mov     NoiseImpl,1
                 jmp     @@NextChar
 @@ChipSN:       mov     ChipIsSN,1
-                jmp     @@NextChar
-@@Reconf:       mov     Reconfig,1
                 jmp     @@NextChar
 
 @@Covox:        lodsb

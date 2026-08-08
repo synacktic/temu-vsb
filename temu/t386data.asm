@@ -27,10 +27,9 @@ HelpText        db      '■─[ TEMU ]─────────────�
                 db      '│          (default is the LFSR)             │',0Dh,0Ah
                 db      '│ Chip     /C      SN76496 as in a PCjr      │',0Dh,0Ah
                 db      '│          (default NCR8496, as Tandy)       │',0Dh,0Ah
-                db      '│ OPL only /N enable  /A OPL2  /F freeze     │',0Dh,0Ah
-                db      '│          /P parked  /R follow the rate     │',0Dh,0Ah
+                db      '│ OPL only /A      OPL2 (AdLib) output       │',0Dh,0Ah
                 db      '│ Timing   /T##    IRQ0 rate, kHz (12-44)    │',0Dh,0Ah
-                db      '│ Resident /Z reconfigure   /U unload        │',0Dh,0Ah
+                db      '│ Re-run while loaded to reconfigure.        │',0Dh,0Ah
                 db      '■────────────────────────────────────────────■',0Dh,0Ah,'$'
 
 Unloaded        db      '■─[ TEMU ]──────────────────────[ Unloaded ]─■',0Dh,0Ah

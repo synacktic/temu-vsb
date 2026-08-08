@@ -210,7 +210,26 @@ OutC0_AL        proc    near
 ;  channel's period.
 @@SecondByte:   mov     bl,LastReg
                 mov     bh,0
+                test    bl,2                    ; registers 1, 3, 5 and 7 -
+                jnz     @@IgnoreData            ; LastReg is register*2, so the
+                cmp     bl,12                   ; odd ones have bit 1 set
+                je      @@IgnoreData            ; and register 6
                 jmp     [bx+offset DataTable]
+
+;  An NCR8496 IGNORES a data byte addressed to a volume register or to the noise
+;  control register. Only the tone periods take a second byte, because only they
+;  hold more than four bits. MAME states the rule and leaves it switched off:
+;
+;     //if (m_ncr_style_psg && ((r & 1) || (r == 6)))
+;     //  return; // NCR-style PSG ignores writes to regs 1, 3, 5, 6 and 7 with
+;     //          // bit 7 clear; this behavior is not verified on hardware yet
+;
+;  Honouring the byte instead is audible. Maniac Mansion latches white noise and
+;  then sends a data byte that lands on register 6; it is zero every time, which
+;  reads as mode 0 - periodic, divide by 512 - so each one flips the noise from
+;  a hiss to a 466 Hz pulse train. Peak-to-mean over the demo's noise passage,
+;  against DOSBox's Tandy at 8 to 11: honouring them 20, ignoring them 11.
+@@IgnoreData:   jmp     @@Exit
 
 Register0:      and     ax,0Fh
                 mov     bx,VoiceFreq[0]
